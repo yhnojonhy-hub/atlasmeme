@@ -79,7 +79,7 @@ export function proxy(req: NextRequest) {
       url.search = `?next=${encodeURIComponent(pathname + req.nextUrl.search)}`;
       return NextResponse.redirect(url);
     }
-    if (isAdminOnly(pathname) && session.role !== "admin") {
+    if (isAdminOnly(pathname, method) && session.role !== "admin") {
       if (isApi) return NextResponse.json({ ok: false, error: "Só administradores." }, { status: 403 });
       const url = req.nextUrl.clone();
       url.pathname = "/app/iniciar";

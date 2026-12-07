@@ -6,15 +6,22 @@ import { MarketView } from "@/components/MarketView";
 import { TrackPanel } from "@/components/TrackPanel";
 import { Pill, Section } from "@/components/ui";
 import { fmt } from "@/lib/format";
-import { ROLE_LABEL, STAGE_LABEL } from "@/lib/projects/schema";
+import { PUBLIC_URL } from "@/lib/env";
+import { getRun } from "@/lib/launcher/store";
+import { canonicalSite, confirmedMarket, isRehearsal, ROLE_LABEL, STAGE_LABEL, USDC_REFERENCE } from "@/lib/projects/schema";
 import { getProject } from "@/lib/projects/store";
+import { readProjectMarket } from "@/lib/tracker/monitor";
+import { validSlot } from "@/lib/tracker/phase-evidence";
 
 export const dynamic = "force-dynamic";
 
 export async function generateMetadata({ params }: { params: Promise<{ slug: string }> }): Promise<Metadata> {
   const { slug } = await params;
   const p = await getProject(slug);
-  return { title: p ? `${p.name} ($${p.ticker})` : "Projeto" };
+  if (!p) return { title: "Projeto não encontrado" };
+  const canonical = canonicalSite(p, PUBLIC_URL);
+  const title = `${p.name} ($${p.ticker})${isRehearsal(p) ? " — ensaio" : ""}`;
+  return { title, description: p.tagline, alternates: { canonical }, openGraph: { url: canonical, title, description: p.tagline } };
 }
 
 export default async function ProjectSite({ params }: { params: Promise<{ slug: string }> }) {
@@ -22,7 +29,17 @@ export default async function ProjectSite({ params }: { params: Promise<{ slug: 
   const p = await getProject(slug);
   if (!p) notFound();
 
-  const links = Object.entries(p.links).filter(([, v]) => v) as [string, string][];
+  const demo = isRehearsal(p);
+  const market = confirmedMarket(p, !demo && p.runId ? await getRun(p.runId) : null);
+  const reading = market ? await readProjectMarket(market.mint, p.launch) : null;
+  const phase = reading?.response.market;
+  const tradeUrl = phase?.poolAddress && (phase.phase === "dbc" || phase.phase === "damm-v2")
+    ? `https://www.meteora.ag/${phase.phase === "dbc" ? "dbc" : "dammv2"}/${phase.poolAddress}` : null;
+  const lock = phase?.phase === "damm-v2" && phase.phaseReadAt && validSlot(phase.dbcSlot) && validSlot(phase.dammSlot) && typeof reading?.chain?.lpLockVerified === "boolean"
+    ? `${reading.chain.lpLockVerified ? "Bloqueio permanente confirmado" : "Bloqueio integral não constatado"} na leitura DAMM v2, slot ${phase.dammSlot} (${phase.phaseReadAt}).`
+    : "Sem comprovação de lock na leitura disponível.";
+  const mint = !demo && p.mint;
+  const links = demo ? [] : Object.entries(p.links).filter(([, v]) => v && /^https?:\/\//i.test(v)) as [string, string][];
 
   return (
     <div className="min-h-dvh" style={{ ["--accent" as string]: p.accent }}>
@@ -38,8 +55,8 @@ export default async function ProjectSite({ params }: { params: Promise<{ slug: 
             </div>
           </div>
           <div className="flex items-center gap-2">
-            <Pill tone="tide">{STAGE_LABEL[p.stage]}</Pill>
-            <Link href="/" className="hidden items-center gap-1 text-xs text-mist sm:inline-flex" title="Publicado com o AtlasMeme">
+            <Pill tone="tide">{demo ? "Ensaio técnico" : !market && p.stage === "lancado" ? "Lançamento declarado" : STAGE_LABEL[p.stage]}</Pill>
+            <Link href={PUBLIC_URL} className="hidden items-center gap-1 text-xs text-mist sm:inline-flex" title="Publicado com o AtlasMeme">
               <Mark size={18} /> AtlasMeme
             </Link>
           </div>
@@ -47,9 +64,10 @@ export default async function ProjectSite({ params }: { params: Promise<{ slug: 
       </header>
 
       <main className="mx-auto max-w-5xl space-y-12 px-5 py-10">
+        {p.stage === "encerrado" && <p className="card p-4">Operação encerrada pela equipe. O histórico continua público; esta ação não fecha o pool, não vende tokens nem movimenta fundos.</p>}
         <section>
           <h1 className="display text-4xl font-bold leading-tight sm:text-5xl">{p.tagline || p.name}</h1>
-          {p.about && <p className="mt-4 max-w-2xl whitespace-pre-line text-ink-soft">{p.about}</p>}
+          {p.about && <p className="mt-4 max-w-2xl whitespace-pre-line text-ink-soft">{p.mint === USDC_REFERENCE || p.referenceMint ? "O USDC foi usado como referência técnica; não foi emitido por este projeto." : p.about}</p>}
           {links.length > 0 && (
             <div className="mt-5 flex flex-wrap gap-2">
               {links.map(([k, v]) => (
@@ -61,25 +79,23 @@ export default async function ProjectSite({ params }: { params: Promise<{ slug: 
           )}
         </section>
 
-        <Section title="Token" lead={p.mint ? "Identidade técnica é o endereço do mint, não o nome." : "Ainda sem token. O site existe antes do mint — é assim que a comunidade se prova."}>
-          {p.mint ? (
+        <Section title="Token" lead={demo ? "Ensaio de publicação. Esta página não oferece um token para negociação." : mint ? "A identidade técnica é o endereço do mint, não o nome." : "Ainda sem token próprio publicado."}>
+          {demo ? <div className="card p-5 text-sm">Dados ilustrativos, não um lançamento. Nenhum mercado próprio confirmado.</div> : mint ? (
             <>
               <div className="card flex flex-wrap items-center justify-between gap-3 p-4">
                 <div>
-                  <div className="text-xs text-mist">Mint</div>
-                  <div className="mono">{p.mint}</div>
+                  <div className="text-xs text-mist">{market ? "Mint confirmado no lançamento" : "Mint declarado pelo responsável; mercado não confirmado"}</div>
+                  <div className="mono">{mint}</div>
                 </div>
                 <div className="flex gap-2 text-sm">
                   <a className="underline" href={`https://solscan.io/token/${p.mint}`} target="_blank" rel="noreferrer">
                     Solscan
                   </a>
-                  <a className="underline" href={`https://dexscreener.com/solana/${p.mint}`} target="_blank" rel="noreferrer">
-                    DEX Screener
-                  </a>
+                  {tradeUrl && <a className="underline" href={tradeUrl} target="_blank" rel="noreferrer">Abrir negociação no pool do projeto</a>}
                 </div>
               </div>
-              <MarketView mint={p.mint} />
-              {p.launch?.poolAddress && (
+              {market && <MarketView mint={market.mint} />}
+              {market && p.launch && (
                 <p className="text-xs text-mist">
                   Lançado na Meteora DBC em {p.launch.launchedAt ? new Date(p.launch.launchedAt).toLocaleString("pt-BR") : "—"} · taxa {p.launch.tradingFeeBps / 100}% por negociação ·{" "}
                   <a className="underline" href={`https://solscan.io/account/${p.launch.poolAddress}`} target="_blank" rel="noreferrer">
@@ -95,7 +111,7 @@ export default async function ProjectSite({ params }: { params: Promise<{ slug: 
                   )}
                 </p>
               )}
-              {p.tracking && <TrackPanel slug={p.slug} publicView />}
+              {market && p.tracking && <TrackPanel slug={p.slug} publicView />}
             </>
           ) : (
             <div className="card p-5 text-sm text-ink-soft">
@@ -104,7 +120,8 @@ export default async function ProjectSite({ params }: { params: Promise<{ slug: 
           )}
         </Section>
 
-        <Section title="Tesouraria e carteiras da equipe" lead="Tudo que a equipe controla, identificado por função.">
+        {!demo && <>
+        <Section title="Tesouraria e carteiras da equipe" lead="Carteiras declaradas pelo responsável e identificadas por função.">
           {p.wallets.length === 0 ? (
             <div className="card p-5 text-sm text-mist">Nenhuma carteira declarada ainda.</div>
           ) : (
@@ -168,12 +185,13 @@ export default async function ProjectSite({ params }: { params: Promise<{ slug: 
           </div>
         </Section>
 
-        <Section title="Políticas">
+        <Section title="Políticas declaradas" lead="O plano da equipe não é prova de execução. Autoridades reais dependem da leitura do mint; a criação do pool não comprova o bloqueio da liquidez.">
           <dl className="grid gap-3 sm:grid-cols-2">
             {[
-              ["Autoridade de emissão", p.policies.mintAuthority.replace("nao-informada", "não informada")],
-              ["Autoridade de congelamento", p.policies.freezeAuthority.replace("nao-informada", "não informada")],
-              ["Liquidez", p.policies.liquidity || "não informada"],
+              ["Autoridade de emissão (declaração)", mint ? p.policies.mintAuthority.replace("nao-informada", "não informada") : "Sem mint; não observada."],
+              ["Autoridade de congelamento (declaração)", mint ? p.policies.freezeAuthority.replace("nao-informada", "não informada") : "Sem mint; não observada."],
+              ["Política prevista de liquidez", p.launch?.venue === "meteora-dbc" ? "A configuração prevê bloqueio permanente da liquidez migrada para DAMM v2, se houver graduação." : p.policies.liquidity || "Não informada."],
+              ["Bloqueio observado na rede", lock],
               ["Vendas da equipe", p.policies.teamSales || "não informada"],
               ["Uso das taxas do criador", p.policies.feesUse || "não informado"],
             ].map(([t, d]) => (
@@ -184,10 +202,11 @@ export default async function ProjectSite({ params }: { params: Promise<{ slug: 
             ))}
           </dl>
         </Section>
+        </>}
 
         <Section title="Avisos">
           <ul className="card list-disc space-y-1 p-5 pl-9 text-sm text-ink-soft">
-            {p.disclosures.map((d) => (
+            {(demo ? ["Ensaio sem oferta de compra ou venda. Valores, alocações e ativos de referência não são posições do projeto."] : p.disclosures).map((d) => (
               <li key={d}>{d}</li>
             ))}
           </ul>
@@ -198,7 +217,7 @@ export default async function ProjectSite({ params }: { params: Promise<{ slug: 
         <div className="mx-auto flex max-w-5xl flex-wrap items-center justify-between gap-2 px-5 py-6 text-xs text-mist">
           <span>
             Atualizado em {p.updatedAt ? new Date(p.updatedAt).toLocaleDateString("pt-BR") : "—"} · publicado com{" "}
-            <Link href="/" className="underline">
+            <Link href={PUBLIC_URL} className="underline">
               AtlasMeme
             </Link>
           </span>

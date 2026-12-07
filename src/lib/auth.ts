@@ -6,7 +6,7 @@ import type { Role } from "./users";
  * - O proxy só valida a assinatura (barato, sem disco), como recomenda o guia do Next.js.
  * - O layout do painel e as rotas de API fazem a verificação autoritativa.
  * - `x-farol-token` (FAROL_ADMIN_TOKEN) segue aceito para scripts, como administrador.
- * Sem FAROL_SECRET e sem FAROL_ADMIN_TOKEN (uso local), nada é protegido.
+ * Somente desenvolvimento/teste sem credenciais tem uma sessão local implícita.
  */
 export const COOKIE = "farol_sess";
 export const SESSION_DAYS = 14;
@@ -15,17 +15,19 @@ export type Session = { uid: string; role: Role; exp: number; via: "cookie" | "t
 
 export function adminToken() {
   const t = process.env.FAROL_ADMIN_TOKEN?.trim();
-  return t && t.length >= 12 ? t : undefined;
+  return t && t.length >= 12 && t !== process.env.FAROL_SECRET?.trim() ? t : undefined;
 }
 
 function signingKey() {
-  const k = process.env.FAROL_SESSION_SECRET?.trim() || process.env.FAROL_SECRET?.trim() || adminToken();
-  return k && k.length >= 16 ? k : undefined;
+  const k = process.env.FAROL_SESSION_SECRET?.trim();
+  return k && k.length >= 16 && k !== process.env.FAROL_SECRET?.trim() && k !== adminToken() ? k : undefined;
 }
 
-/** Proteção ligada quando há chave para assinar sessões (ou token de scripts). */
+/** Configuração incompleta nunca abre o painel em produção ou uma instalação com cofre. */
 export function authEnabled() {
-  return !!signingKey() || !!adminToken();
+  return !(process.env.NODE_ENV === "development" || process.env.NODE_ENV === "test") ||
+    !!(process.env.FAROL_SESSION_SECRET?.trim() || process.env.FAROL_ADMIN_TOKEN?.trim() || process.env.FAROL_SECRET?.trim() ||
+       process.env.FAROL_ADMIN_EMAIL?.trim() || process.env.FAROL_ADMIN_PASSWORD?.trim());
 }
 
 const b64 = (b: Buffer | string) => Buffer.from(b).toString("base64url");
@@ -33,7 +35,7 @@ const sign = (data: string, key: string) => createHmac("sha256", key).update(dat
 
 export function createSessionToken(uid: string, role: Role, days = SESSION_DAYS) {
   const key = signingKey();
-  if (!key) throw new Error("Sem chave de sessão: defina FAROL_SECRET (ou FAROL_SESSION_SECRET).");
+  if (!key) throw new Error("Defina FAROL_SESSION_SECRET com ao menos 16 caracteres e independente dos outros segredos.");
   const payload = b64(JSON.stringify({ uid, role, exp: Date.now() + days * 86_400_000 }));
   return `${payload}.${sign(payload, key)}`;
 }
@@ -41,15 +43,16 @@ export function createSessionToken(uid: string, role: Role, days = SESSION_DAYS)
 export function readSessionToken(token: string | undefined | null): Session | null {
   const key = signingKey();
   if (!key || !token) return null;
-  const [payload, sig] = token.split(".");
-  if (!payload || !sig) return null;
+  const parts = token.split(".");
+  const [payload, sig] = parts;
+  if (parts.length !== 2 || !payload || !sig) return null;
   const expected = sign(payload, key);
   const a = Buffer.from(sig);
   const b = Buffer.from(expected);
   if (a.length !== b.length || !timingSafeEqual(a, b)) return null;
   try {
     const p = JSON.parse(Buffer.from(payload, "base64url").toString()) as { uid: string; role: Role; exp: number };
-    if (typeof p.uid !== "string" || typeof p.exp !== "number" || p.exp < Date.now()) return null;
+    if (typeof p.uid !== "string" || !Number.isFinite(p.exp) || p.exp <= Date.now()) return null;
     return { uid: p.uid, role: p.role === "admin" ? "admin" : "operador", exp: p.exp, via: "cookie" };
   } catch {
     return null;
@@ -90,6 +93,7 @@ export function isProtectedApi(pathname: string, method: string) {
 }
 
 /** Áreas só de administrador. */
-export function isAdminOnly(pathname: string) {
-  return pathname.startsWith("/app/admin") || pathname.startsWith("/app/financeiro") || pathname.startsWith("/api/users") || pathname.startsWith("/api/finance");
+export function isAdminOnly(pathname: string, method = "GET") {
+  return pathname.startsWith("/app/admin") || pathname.startsWith("/app/financeiro") || pathname.startsWith("/api/users") || pathname.startsWith("/api/finance") ||
+    (pathname === "/api/wallets" && method === "POST") || /^\/api\/projects\/[^/]+\/claim\/?$/.test(pathname);
 }

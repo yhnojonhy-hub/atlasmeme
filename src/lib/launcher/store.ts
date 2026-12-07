@@ -1,6 +1,10 @@
 import { randomBytes } from "node:crypto";
 import { dataPath, readJson, updateJson } from "../jsonstore";
-import { BriefSchema, newSteps, RunSchema, type Brief, type Run, type Step, type StepId } from "./types";
+import { BriefSchema, checkMetadataUri, newSteps, RunSchema, type Brief, type Run, type Step, type StepId } from "./types";
+import { buildLaunchConfig } from "../adapters/meteora";
+import { PUBLIC_URL } from "../env";
+import { getProject } from "../projects/store";
+import { openLaunchJournal } from "./launch-journal";
 
 const FILE = dataPath("runs.json");
 
@@ -16,7 +20,7 @@ async function readAll(): Promise<Run[]> {
 }
 
 export async function listRuns() {
-  return (await readAll()).sort((a, b) => b.createdAt.localeCompare(a.createdAt));
+  return (await readAll()).reverse().sort((a, b) => b.createdAt.localeCompare(a.createdAt));
 }
 
 export async function getRun(id: string) {
@@ -37,10 +41,15 @@ export async function createRun(input: Brief): Promise<Run> {
   const brief = BriefSchema.parse(input);
   const slug = brief.slug ?? slugify(brief.name);
   if (!/^[a-z0-9-]{3,40}$/.test(slug)) throw new Error("Nome não gera um endereço válido; informe o slug.");
+  checkMetadataUri(`${PUBLIC_URL.replace(/\/+$/, "")}/api/projects/${slug}/metadata`, brief.autoLaunch);
+  buildLaunchConfig(brief); // rejeitar curva inviável antes de domínio, carteiras ou publicação
+  if (await getProject(slug)) throw new Error(`O projeto "${slug}" já existe. Retome a execução original.`);
+  if ((await openLaunchJournal(`project:${slug}`)).current) throw new Error(`Há um lançamento registrado para "${slug}". Retome a execução original.`);
   const now = new Date().toISOString();
   const run: Run = {
     id: `${Date.now().toString(36)}-${randomBytes(3).toString("hex")}`,
     slug,
+    launchVersion: 1,
     brief: { ...brief, slug },
     status: "executando",
     steps: newSteps(),
@@ -49,8 +58,11 @@ export async function createRun(input: Brief): Promise<Run> {
     costsUsd: [],
   };
   await updateJson<Run[]>(FILE, [], (list) => {
-    if (list.some((r) => r.slug === slug && r.status !== "falhou")) {
-      throw new Error(`Já existe uma execução ativa para "${slug}".`);
+    // Preservar a substituição de falhas de preparação (sem site, compra ou
+    // emissão); a execução substituída não passa pela guarda de advance().
+    if (list.some((r) => r.slug === slug && (r.status !== "falhou" || !r.steps?.some(s => s.id === "lancamento") ||
+      r.steps.some(s => s.id !== "identidade" && s.id !== "carteiras" && (s.status !== "pendente" || s.startedAt || Object.keys(s.output ?? {}).length))))) {
+      throw new Error(`Já existe uma execução com efeitos possíveis para "${slug}". Retome-a.`);
     }
     return [...list, run];
   });

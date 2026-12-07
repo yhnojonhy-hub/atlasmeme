@@ -22,7 +22,7 @@ export default async function Page() {
   const launched = ov.projects.filter((p) => p.mint);
   const graduated = ov.projects.filter((p) => p.market.migrated);
   const sites = ov.projects.reduce((a, p) => a + Math.max(1, p.hostnames.length), 0);
-  const socials = ov.projects.reduce((a, p) => a + Object.values(p.links).filter(Boolean).length, 0);
+  const socials = ov.projects.reduce((a, p) => a + [p.links.x, p.links.telegram, p.links.discord].filter(Boolean).length, 0);
   const waiting = runs.filter((r) => r.status === "espera");
   const failed = runs.filter((r) => r.status === "falhou");
   const running = runs.filter((r) => r.status === "executando");
@@ -41,9 +41,9 @@ export default async function Page() {
         <Stat label="Carteiras no cofre" value={wallets.length} hint={`${users.length} usuário(s) do painel`} />
       </div>
       <div className="grid gap-3 sm:grid-cols-2 lg:grid-cols-4">
-        <Stat label="Lucro em caixa" value={fmt.usd2(ov.totals.cashProfitUsd)} tone={ov.totals.cashProfitUsd >= 0 ? "good" : "bad"} hint="taxas recebidas − custos dos projetos" />
+        <Stat label="Lucro em caixa" value={fmt.usd2(ov.totals.cashProfitUsd)} tone={ov.totals.cashProfitUsd == null ? "default" : ov.totals.cashProfitUsd >= 0 ? "good" : "bad"} hint={ov.totals.cashProfitUsd == null ? "aguarda cotação ou conciliação" : "taxas recebidas − custos dos projetos"} />
         <Stat label="A reclamar" value={fmt.usd2(ov.totals.unclaimedUsd)} tone="beam" hint="taxas acumuladas on-chain" />
-        <Stat label="Resultado líquido" value={fmt.usd2(ov.totals.netResultUsd)} tone={ov.totals.netResultUsd >= 0 ? "good" : "bad"} hint="inclui infra fixa rateada" />
+        <Stat label="Resultado líquido" value={fmt.usd2(ov.totals.netResultUsd)} tone={ov.totals.netResultUsd == null ? "default" : ov.totals.netResultUsd >= 0 ? "good" : "bad"} hint={ov.totals.netResultUsd == null ? "aguarda cotação ou conciliação" : "inclui infra fixa rateada"} />
         <Stat
           label="Execuções"
           value={runs.length}
@@ -146,7 +146,7 @@ export default async function Page() {
                         )}
                       </td>
                       <td className="num text-right">{fmt.usd2(p.costs.total)}</td>
-                      <td className={`num text-right font-semibold ${p.cashProfitUsd > 0 ? "text-ok" : p.cashProfitUsd < 0 ? "text-rock" : ""}`}>{fmt.usd2(p.cashProfitUsd)}</td>
+                      <td className={`num text-right font-semibold ${p.cashProfitUsd == null ? "text-mist" : p.cashProfitUsd > 0 ? "text-ok" : p.cashProfitUsd < 0 ? "text-rock" : ""}`}>{fmt.usd2(p.cashProfitUsd)}</td>
                     </tr>
                   );
                 })}

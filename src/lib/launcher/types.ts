@@ -48,7 +48,9 @@ export const StepSchema = z.object({
 });
 export type Step = z.infer<typeof StepSchema>;
 
-export const BriefSchema = z.object({
+// O leitor conserva o formato anterior: endurecer a admissão não deve ocultar
+// execuções históricas de listRuns/getRun (inclusive as que precisam de conciliação).
+const StoredBrief = z.object({
   name: z.string().min(2).max(60),
   ticker: z.string().min(1).max(12).transform((s) => s.toUpperCase()),
   slug: z
@@ -81,6 +83,54 @@ export const BriefSchema = z.object({
   /** Lançar on-chain automaticamente ao final (ainda exige FAROL_LAUNCH_ENABLED e SOL na carteira). */
   autoLaunch: z.boolean().default(false),
 });
+
+const bytes = (s: string) => new TextEncoder().encode(s).length;
+const metadataText = (limit: number) => z.string().trim().min(1)
+  .refine((s) => !s.includes("\0") && bytes(s) <= limit, `Máximo de ${limit} bytes UTF-8, sem NUL.`);
+export const TokenName = metadataText(32);
+export const TokenSymbol = metadataText(10);
+
+export function publicHttps(u: URL) {
+  const host = u.hostname.toLowerCase().replace(/\.$/, "");
+  if (u.protocol !== "https:" || u.username || u.password) return false;
+  if (host.startsWith("[")) return /^\[[23][a-f0-9]{3}:/.test(host); // unicast global IPv6
+  if (!host.includes(".") || /(^|\.)localhost$|\.local$/.test(host)) return false;
+  if (/^\d+\.\d+\.\d+\.\d+$/.test(host)) {
+    const [a, b] = host.split(".").map(Number);
+    if (a === 0 || a === 10 || a === 127 || a >= 224 || (a === 169 && b === 254) ||
+      (a === 172 && b >= 16 && b <= 31) || (a === 192 && b === 168) || (a === 100 && b >= 64 && b <= 127)) return false;
+  }
+  return true;
+}
+
+export function checkMetadataUri(uri: string, issuing: boolean) {
+  if (bytes(uri) > 200 || uri !== uri.trim() || [...uri].some(c => c.charCodeAt(0) <= 32)) throw new Error("URI de metadados inválida (máximo de 200 bytes UTF-8).");
+  const u = new URL(uri);
+  if (u.username || u.password || !["http:", "https:"].includes(u.protocol)) throw new Error("URI de metadados inválida.");
+  if (issuing && !publicHttps(u)) {
+    throw new Error("A emissão exige uma URI pública HTTPS para os metadados. Configure FAROL_PUBLIC_URL.");
+  }
+}
+
+const curveFields = {
+  tradingFeeBps: z.number().int().min(25).max(1000).default(200),
+  creatorSharePct: z.number().int().min(0).max(100).default(80),
+  initialMarketCapSol: z.number().positive().default(30),
+  migrationMarketCapSol: z.number().positive().default(400),
+  teamAllocationPct: z.number().int().min(0).max(20).default(0),
+  teamVestingMonths: z.number().int().min(0).max(48).default(0),
+};
+const curve = z.object(curveFields);
+function checkCurve(v: z.infer<typeof curve>, ctx: z.RefinementCtx) {
+  if (v.migrationMarketCapSol <= v.initialMarketCapSol) ctx.addIssue({ code: "custom", path: ["migrationMarketCapSol"], message: "A graduação deve superar a capitalização inicial." });
+  if ((v.teamAllocationPct > 0) !== (v.teamVestingMonths > 0)) ctx.addIssue({ code: "custom", path: ["teamVestingMonths"], message: "Informe meses de vesting somente quando houver alocação da equipe." });
+}
+export const LaunchCurveSchema = curve.superRefine(checkCurve);
+export const BriefSchema = StoredBrief.extend({
+  name: TokenName.refine((s) => s.length >= 2, "Informe pelo menos dois caracteres."),
+  ticker: z.string().trim().toUpperCase().pipe(TokenSymbol),
+  ...curveFields,
+}).superRefine(checkCurve);
 export type Brief = z.input<typeof BriefSchema>;
 export type BriefParsed = z.infer<typeof BriefSchema>;
 
@@ -89,13 +139,17 @@ export const RunStatus = z.enum(["executando", "espera", "concluido", "falhou"])
 export const RunSchema = z.object({
   id: z.string(),
   slug: z.string(),
-  brief: BriefSchema,
+  launchVersion: z.literal(1).optional(),
+  brief: StoredBrief.transform((b) => b.teamAllocationPct === 0 ? { ...b, teamVestingMonths: 0 } : b),
   status: RunStatus.default("executando"),
   steps: z.array(StepSchema),
   createdAt: z.string(),
   updatedAt: z.string(),
   /** Custos reais pagos pela automação (domínio, rent de contas), em US$. */
-  costsUsd: z.array(z.object({ item: z.string(), usd: z.number(), at: z.string() })).default([]),
+  costsUsd: z.array(z.object({
+    item: z.string(), usd: z.number(), at: z.string(),
+    ref: z.string().optional(), sourceKey: z.string().optional(),
+  })).default([]),
 });
 export type Run = z.infer<typeof RunSchema>;
 

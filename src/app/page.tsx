@@ -119,9 +119,9 @@ function BrandStage() {
 }
 
 const PARTES = [
-  ["Site", "Página no ar antes do anúncio, com mint e regras."],
+  ["Site", "Página pública com mint, regras e carteiras declaradas."],
   ["Carteiras", "Operação e tesouraria, cada uma com a função publicada."],
-  ["Curva", "Meteora. A liquidez trava quando a moeda gradua."],
+  ["Curva", "Meteora DBC. A trava da LP é conferida depois da graduação."],
   ["Caixa", "Taxa recebida menos o gasto do projeto."],
 ];
 

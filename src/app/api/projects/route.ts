@@ -1,6 +1,7 @@
 import { NextResponse } from "next/server";
 import { ZodError } from "zod";
 import { createProject, listProjects } from "@/lib/projects/store";
+import { authorizeApi } from "@/lib/session";
 
 export const dynamic = "force-dynamic";
 
@@ -12,8 +13,11 @@ export async function GET() {
 }
 
 export async function POST(req: Request) {
+  const { denied } = await authorizeApi(req);
+  if (denied) return denied;
   try {
     const body = await req.json();
+    if (body?.runId !== undefined) throw new Error("Somente o lançador pode vincular uma execução.");
     const project = await createProject(body);
     return NextResponse.json({ ok: true, project }, { status: 201 });
   } catch (e) {

@@ -1,7 +1,16 @@
-node_modules
-.next
-.git
-.env
-.env.*
-!.env.example
-*.log
+# Lista positiva: nenhum .env, arquivo de operador, backup ou volume é contexto de build.
+**
+!Dockerfile
+!package.json
+!package-lock.json
+!next.config.ts
+!tsconfig.json
+!src/**/*.ts
+!src/**/*.tsx
+!src/**/*.css
+!public/**/*.webp
+!public/**/*.png
+!public/**/*.svg
+!public/**/*.jpg
+!deploy/entrypoint.sh
+!deploy/seed/projects.json

@@ -11,6 +11,13 @@ export function envBool(name: string) {
   return v === "1" || v === "true" || v === "sim" || v === "yes";
 }
 
+/** Instalações antigas mantêm o comportamento anterior até configurar a chave independente. */
+export function claimsEnabled() {
+  return env("FAROL_CLAIM_ENABLED") === undefined
+    ? envBool("FAROL_LAUNCH_ENABLED")
+    : envBool("FAROL_CLAIM_ENABLED");
+}
+
 export function envNum(name: string, fallback: number) {
   const v = Number(env(name));
   return Number.isFinite(v) ? v : fallback;

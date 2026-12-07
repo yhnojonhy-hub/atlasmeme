@@ -2,10 +2,13 @@ import { NextResponse } from "next/server";
 import { ZodError } from "zod";
 import { kick } from "@/lib/launcher/runner";
 import { createRun, listRuns } from "@/lib/launcher/store";
+import { authorizeApi } from "@/lib/session";
 
 export const dynamic = "force-dynamic";
 
-export async function GET() {
+export async function GET(req: Request) {
+  const { denied } = await authorizeApi(req);
+  if (denied) return denied;
   const runs = await listRuns();
   return NextResponse.json(
     runs.map((r) => ({
@@ -24,6 +27,8 @@ export async function GET() {
 }
 
 export async function POST(req: Request) {
+  const { denied } = await authorizeApi(req);
+  if (denied) return denied;
   try {
     const run = await createRun(await req.json());
     kick(run.id);

@@ -2,7 +2,7 @@
 
 import { useRouter } from "next/navigation";
 import { useMemo, useState } from "react";
-import { ROLE_LABEL, type ProjectInput } from "@/lib/projects/schema";
+import { ROLE_LABEL, USDC_REFERENCE, type ProjectInput } from "@/lib/projects/schema";
 import { Alert, Field } from "./ui";
 
 type Wallet = { address: string; role: keyof typeof ROLE_LABEL; label: string; evidenceUrl: string };
@@ -32,6 +32,7 @@ export function ProjectWizard() {
   const [ticker, setTicker] = useState("");
   const [tagline, setTagline] = useState("");
   const [about, setAbout] = useState("");
+  const [imageUri, setImageUri] = useState("");
   const [accent, setAccent] = useState("#F2B134");
 
   const [mint, setMint] = useState("");
@@ -64,7 +65,9 @@ export function ProjectWizard() {
       if (name.trim().length < 2) return setError("Dê um nome ao projeto.");
       if (!/^[a-z0-9-]{3,40}$/.test(effectiveSlug)) return setError("Endereço: 3 a 40 caracteres, letras minúsculas, números e hífen.");
       if (!ticker.trim()) return setError("Informe o ticker.");
+      if (imageUri && !/^(?:https:\/\/|ipfs:\/\/)/i.test(imageUri)) return setError("Use uma URI HTTPS ou IPFS para a imagem.");
     }
+    if (step === 1 && mint === USDC_REFERENCE) return setError("Esse é o USDC, não o mint do seu projeto. Deixe o campo vazio para ensaiar.");
     if (step === 2 && pctSum !== 100) return setError(`As alocações somam ${pctSum}%. Precisam somar 100%.`);
     setStep((s) => Math.min(s + 1, STEPS.length - 1));
   }
@@ -78,6 +81,7 @@ export function ProjectWizard() {
       ticker: ticker.trim().toUpperCase(),
       tagline,
       about,
+      imageUri: imageUri || undefined,
       accent,
       stage,
       network: "solana",
@@ -144,6 +148,11 @@ export function ProjectWizard() {
               <textarea className="input min-h-28" value={about} onChange={(e) => setAbout(e.target.value)} maxLength={2000} />
             </Field>
           </div>
+          <div className="sm:col-span-2">
+            <Field label="Imagem dos metadados (opcional)" hint="URI de um arquivo já publicado em HTTPS ou IPFS; em branco, usa o monograma.">
+              <input className="input" value={imageUri} onChange={(e) => setImageUri(e.target.value.trim())} placeholder="ipfs://…" />
+            </Field>
+          </div>
         </div>
       )}
 
@@ -167,8 +176,8 @@ export function ProjectWizard() {
             </select>
           </Field>
           <div className="sm:col-span-2">
-            <Field label="Mint (opcional agora)" hint="adicione depois do lançamento; o site passa a ler mercado e autoridades ao vivo">
-              <input className="input mono" value={mint} onChange={(e) => setMint(e.target.value.trim())} placeholder="EPjF…" spellCheck={false} />
+            <Field label="Mint próprio (opcional)" hint="Sem token ou em ensaio, deixe vazio. Declarar um mint não confirma um mercado.">
+              <input className="input mono" value={mint} onChange={(e) => setMint(e.target.value.trim())} placeholder="Endereço do mint na Solana" spellCheck={false} />
             </Field>
           </div>
           {(["site", "x", "telegram", "discord"] as const).map((k) => (
@@ -242,14 +251,14 @@ export function ProjectWizard() {
       {step === 3 && (
         <div className="space-y-4">
           <div className="card grid gap-4 p-5 sm:grid-cols-2">
-            <Field label="Autoridade de emissão">
+            <Field label="Autoridade de emissão declarada">
               <select className="input" value={policies.mintAuthority} onChange={(e) => setPolicies({ ...policies, mintAuthority: e.target.value as typeof policies.mintAuthority })}>
                 <option value="nao-informada">Não informada</option>
                 <option value="revogada">Revogada</option>
                 <option value="ativa">Ativa</option>
               </select>
             </Field>
-            <Field label="Autoridade de congelamento">
+            <Field label="Autoridade de congelamento declarada">
               <select className="input" value={policies.freezeAuthority} onChange={(e) => setPolicies({ ...policies, freezeAuthority: e.target.value as typeof policies.freezeAuthority })}>
                 <option value="nao-informada">Não informada</option>
                 <option value="revogada">Revogada</option>
@@ -257,7 +266,7 @@ export function ProjectWizard() {
               </select>
             </Field>
             <div className="sm:col-span-2">
-              <Field label="Política de liquidez" hint="onde está, se a LP é queimada ou bloqueada, quem pode mexer">
+              <Field label="Política prevista de liquidez" hint="descreva as condições do plano. A política não é prova de bloqueio.">
                 <textarea className="input min-h-20" value={policies.liquidity} onChange={(e) => setPolicies({ ...policies, liquidity: e.target.value })} maxLength={400} />
               </Field>
             </div>
@@ -273,8 +282,7 @@ export function ProjectWizard() {
             </div>
           </div>
           <Alert tone="info">
-            Ao publicar, o site mostra automaticamente os avisos padrão: a equipe tem posição e recebe taxas; não há promessa de
-            valorização; market cap não é caixa. Eles podem ser editados depois, nunca removidos.
+            Ao publicar, o site distingue a política declarada das leituras da rede. Uma taxa prevista não é receita recebida, e capitalização de mercado não é caixa.
           </Alert>
         </div>
       )}

@@ -13,7 +13,7 @@
 	}
 
 	reverse_proxy farol-web:3040 {
-		health_uri /api/health
+		health_uri /api/health?quick=1
 		health_interval 30s
 	}
 }

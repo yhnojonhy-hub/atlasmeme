@@ -1,0 +1,55 @@
+[
+  {
+    "slug": "farol-demo",
+    "name": "Farol Demo",
+    "ticker": "FAROL",
+    "tagline": "Projeto de exemplo para mostrar como um site de comunidade fica no AtlasMeme.",
+    "about": "Ensaio da página pública, sem emissão de token, pool ou mercado próprio. O ticker é ilustrativo.",
+    "accent": "#F2B134",
+    "stage": "ensaio",
+    "network": "solana",
+    "mint": "",
+    "launchpad": "nenhum",
+    "links": {
+      "site": "",
+      "x": "",
+      "telegram": "",
+      "discord": ""
+    },
+    "wallets": [],
+    "supply": {
+      "total": 1000000000,
+      "allocations": [
+        {
+          "name": "Curva / mercado",
+          "pct": 80,
+          "vesting": "sem bloqueio; vendida pela curva"
+        },
+        {
+          "name": "Tesouraria da comunidade",
+          "pct": 10,
+          "vesting": "multisig; uso publicado mensalmente"
+        },
+        {
+          "name": "Equipe",
+          "pct": 10,
+          "vesting": "cliff 3 meses, linear 12 meses"
+        }
+      ]
+    },
+    "policies": {
+      "mintAuthority": "nao-informada",
+      "freezeAuthority": "nao-informada",
+      "liquidity": "Não há pool nem bloqueio observado neste ensaio.",
+      "teamSales": "Vendas da equipe só dentro do calendário de vesting e anunciadas com 7 dias de antecedência.",
+      "feesUse": "Taxas do criador reclamadas semanalmente, publicadas na página de tesouraria e usadas em conteúdo, moderação e infraestrutura."
+    },
+    "disclosures": [
+      "Este ensaio não emitiu token nem arrecada taxas.",
+      "Não há promessa de valorização, rendimento ou proteção de capital.",
+      "Capitalização de mercado não é dinheiro disponível para saque."
+    ],
+    "createdAt": "2026-10-30T00:00:00.000Z",
+    "updatedAt": "2026-10-30T00:00:00.000Z"
+  }
+]

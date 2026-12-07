@@ -9,6 +9,8 @@ services:
     image: farol/web:latest
     container_name: farol-web
     restart: unless-stopped
+    cap_drop: [ALL]
+    security_opt: ["no-new-privileges:true"]
     # DNS explícito (IPv4) para as leituras externas: DEX Screener e RPC.
     dns:
       - 1.1.1.1
@@ -16,11 +18,14 @@ services:
     env_file: .env
     environment:
       FAROL_REGION: ${FAROL_REGION:-vm}
+      FAROL_DATA_DIR: /data
+      NODE_ENV: production
+      PORT: "3040"
     volumes:
       - farol-data:/data
     ports:
       # Publicado só na porta FAROL_PORT; o proxy do host (nginx) ou o Caddy opcional expõe o domínio.
-      - "${FAROL_PORT:-3040}:3040"
+      - "127.0.0.1:${FAROL_PORT:-3040}:3040"
     healthcheck:
       test: ["CMD", "node", "-e", "fetch('http://127.0.0.1:3040/api/health?quick=1').then(r=>process.exit(r.ok?0:1)).catch(()=>process.exit(1))"]
       interval: 30s
@@ -54,5 +59,7 @@ services:
 
 volumes:
   farol-data:
+    external: true
+    name: ${FAROL_BASE_DATA_VOLUME:-farol_farol-data}
   caddy-data:
   caddy-config:

@@ -1,10 +1,15 @@
 "use client";
 
 import Link from "next/link";
-import { useCallback, useEffect, useState } from "react";
+import { useCallback, useEffect, useRef, useState } from "react";
 import type { FinanceOverview } from "@/lib/finance";
 import { fmt } from "@/lib/format";
 import { Alert, Field, Section, Stat } from "./ui";
+import { TrackPanel } from "./TrackPanel";
+
+const solLabel = (v: number | null) => v == null ? "— SOL" : `${v.toLocaleString("pt-BR", { maximumFractionDigits: 9 })} SOL`;
+const cashTone = (usd: number | null) => usd == null ? undefined : usd >= 0 ? "good" : "bad";
+const cashColor = (usd: number | null) => usd == null ? "" : usd >= 0 ? "text-ok" : "text-rock";
 
 /** Financeiro consolidado: lucro em caixa, custos por projeto, infra fixa e lançamentos manuais. */
 export function FinancePanel() {
@@ -35,16 +40,16 @@ export function FinancePanel() {
   return (
     <div className="space-y-8">
       <div className="grid gap-3 sm:grid-cols-2 lg:grid-cols-4">
-        <Stat label="Taxas recebidas" value={fmt.usd2(t.claimedUsd)} hint="já em caixa (reclamadas)" />
-        <Stat label="A reclamar" value={fmt.usd2(t.unclaimedUsd)} tone="beam" hint="acumulado on-chain, ainda no protocolo" />
+        <Stat label="Taxas recebidas (brutas)" value={fmt.usd2(t.claimedUsd)} hint={solLabel(t.claimedLamports === null ? null : Number(t.claimedLamports) / 1e9)} />
+        <Stat label="A reclamar" value={fmt.usd2(t.unclaimedUsd)} tone="beam" hint={`${solLabel(t.unclaimedSol)} no protocolo`} />
         <Stat label="Custos dos projetos" value={fmt.usd2(t.costsProjectsUsd)} hint="domínio, rent, marketing, lançamentos" />
-        <Stat label="Lucro em caixa" value={fmt.usd2(t.cashProfitUsd)} tone={t.cashProfitUsd >= 0 ? "good" : "bad"} hint="recebido − custos dos projetos" />
+        <Stat label="Lucro em caixa" value={fmt.usd2(t.cashProfitUsd)} tone={cashTone(t.cashProfitUsd)} hint={t.cashProfitUsd == null ? "Recibos, despesas ou cotações incompletos" : "recebido − custos dos projetos"} />
       </div>
       <div className="grid gap-3 sm:grid-cols-2 lg:grid-cols-4">
         <Stat label="Infra fixa" value={`${fmt.usd2(t.fixedMonthlyUsd)}/mês`} hint={`${fmt.usd2(t.burnPerDayUsd)} por dia · ${fmt.usd2(t.fixedToDateUsd)} consumidos até hoje`} />
         <Stat label="Infra avulsa" value={fmt.usd2(t.infraEntriesUsd)} hint="lançamentos gerais sem projeto" />
-        <Stat label="Resultado líquido" value={fmt.usd2(t.netResultUsd)} tone={t.netResultUsd >= 0 ? "good" : "bad"} hint={`se reclamar tudo: ${fmt.usd2(t.potentialNetUsd)}`} />
-        <Stat label="Saldo nas carteiras" value={t.walletsUsd == null ? "—" : fmt.usd2(t.walletsUsd)} hint={`${t.walletsSol.toFixed(4)} SOL · SOL ${d.solUsd ? fmt.usd2(d.solUsd) : "—"}`} />
+        <Stat label="Resultado líquido" value={fmt.usd2(t.netResultUsd)} tone={cashTone(t.netResultUsd)} hint={`se reclamar tudo: ${fmt.usd2(t.potentialNetUsd)}`} />
+        <Stat label="Saldo nas carteiras" value={fmt.usd2(t.walletsUsd)} hint={`${solLabel(t.walletsSol)} · SOL ${fmt.usd2(d.solUsd)}`} />
       </div>
 
       {d.owner ? (
@@ -96,8 +101,8 @@ export function FinancePanel() {
                   <td className="num text-right">{fmt.usd2(t.costsProjectsUsd)}</td>
                   <td className="num text-right">{fmt.usd2(t.claimedUsd)}</td>
                   <td className="num text-right">{fmt.usd2(t.unclaimedUsd)}</td>
-                  <td className={`num text-right ${t.cashProfitUsd >= 0 ? "text-ok" : "text-rock"}`}>{fmt.usd2(t.cashProfitUsd)}</td>
-                  <td className="num text-right">{fmt.usd2(t.claimedUsd + t.unclaimedUsd - t.costsProjectsUsd)}</td>
+                  <td className={`num text-right ${cashColor(t.cashProfitUsd)}`}>{fmt.usd2(t.cashProfitUsd)}</td>
+                  <td className="num text-right">{fmt.usd2(t.potentialProfitUsd)}</td>
                   <td className="num text-right">{t.walletsUsd == null ? "—" : fmt.usd2(t.walletsUsd)}</td>
                   <td></td>
                 </tr>
@@ -112,7 +117,7 @@ export function FinancePanel() {
           <FixedCosts d={d} onChange={load} />
         </Section>
         <Section title="Lançar custo" lead="Despesa de um projeto (marketing, design, ads) ou geral.">
-          <EntryForm projects={d.projects.map((p) => ({ slug: p.slug, name: p.name }))} onChange={load} />
+          <EntryForm projects={d.projects.filter(p => p.stage !== "encerrado").map((p) => ({ slug: p.slug, name: p.name }))} onChange={load} />
           {d.infraEntries.length > 0 && (
             <ul className="card divide-y divide-line text-sm">
               {d.infraEntries
@@ -139,6 +144,17 @@ export function FinancePanel() {
 }
 
 function Row({ p, open, toggle, onChange }: { p: FinanceOverview["projects"][number]; open: boolean; toggle: () => void; onChange: () => void }) {
+  const [closing, setClosing] = useState(false);
+  const [error, setError] = useState("");
+  async function close() {
+    setClosing(true); setError("");
+    try {
+      const r = await fetch(`/api/projects/${p.slug}`, { method: "PATCH", headers: { "content-type": "application/json" }, body: JSON.stringify({ stage: "encerrado" }) });
+      if (!r.ok) throw new Error((await r.json()).error ?? "Não foi possível encerrar.");
+      onChange();
+    } catch (e) { setError(e instanceof Error ? e.message : "Falha ao encerrar."); }
+    finally { setClosing(false); }
+  }
   return (
     <>
       <tr>
@@ -155,7 +171,7 @@ function Row({ p, open, toggle, onChange }: { p: FinanceOverview["projects"][num
         <td className="num text-right">{fmt.usd2(p.costs.total)}</td>
         <td className="num text-right">{fmt.usd2(p.claimedUsd)}</td>
         <td className="num text-right">{p.unclaimedUsd == null ? "—" : fmt.usd2(p.unclaimedUsd)}</td>
-        <td className={`num text-right font-semibold ${p.cashProfitUsd > 0 ? "text-ok" : p.cashProfitUsd < 0 ? "text-rock" : ""}`}>{fmt.usd2(p.cashProfitUsd)}</td>
+        <td className={`num text-right font-semibold ${cashColor(p.cashProfitUsd)}`}>{fmt.usd2(p.cashProfitUsd)}</td>
         <td className="num text-right">{p.potentialProfitUsd == null ? "—" : fmt.usd2(p.potentialProfitUsd)}</td>
         <td className="num text-right">{p.walletsUsd == null ? "—" : fmt.usd2(p.walletsUsd)}</td>
         <td className="text-right">
@@ -177,15 +193,27 @@ function Row({ p, open, toggle, onChange }: { p: FinanceOverview["projects"][num
                     {p.costs.items.map((c, i) => (
                       <li key={i} className="flex justify-between gap-2">
                         <span>
-                          {c.item} <span className="text-xs text-mist">· {c.source} · {new Date(c.at).toLocaleDateString("pt-BR")}</span>
+                          {c.item} <span className="text-xs text-mist">· {c.source} · {c.signature && <a href={`https://solscan.io/tx/${c.signature}`} className="underline" target="_blank" rel="noreferrer">assinatura · </a>}{new Date(c.at).toLocaleDateString("pt-BR")}</span>
                         </span>
-                        <span className="num">{fmt.usd2(c.usd)}</span>
+                        <span className="num">{c.lamports != null ? `${solLabel(Number(c.lamports) / 1e9)} · ` : ""}{fmt.usd2(c.usd)}</span>
                       </li>
                     ))}
                   </ul>
                 )}
+                {p.costs.uncertain.length > 0 && <div className="mt-2 text-xs">
+                  <strong>Custos a conciliar:</strong> possíveis cópias sem origem comprovada. Total pendente.
+                  <ul>{p.costs.uncertain.map((c, i) => <li key={i}>{c.item} · {fmt.usd2(c.usd)} · {new Date(c.at).toLocaleString("pt-BR")}</li>)}</ul>
+                </div>}
+                {p.cash.legacyCount > 0 && <p className="mt-2 text-xs">O histórico anterior informou {solLabel(p.cash.legacyReportedLamports == null ? null : Number(p.cash.legacyReportedLamports) / 1e9)} sem comprovação por carteira ou discriminação de tarifa e rent. Esses custos não foram estimados.</p>}
+                {p.cash.pending > 0 && <p className="mt-2 text-xs">{p.cash.pending} assinatura(s) a conciliar no acompanhamento.</p>}
                 <div className="mt-3">
-                  <EntryForm projects={[{ slug: p.slug, name: p.name }]} fixedSlug={p.slug} onChange={onChange} compact />
+                  {p.stage === "encerrado" ? <p>Operação encerrada. Histórico e resgates preservados.</p> : <>
+                    <EntryForm projects={[{ slug: p.slug, name: p.name }]} fixedSlug={p.slug} onChange={onChange} compact />
+                    <details className="mt-3"><summary className="cursor-pointer">Encerrar operação deste projeto</summary>
+                      <p>Suspende novas despesas, domínio, anúncios e emissão. Não fecha o AMM nem movimenta fundos.</p>
+                      <button className="btn btn-ghost mt-2" onClick={close} disabled={closing}>{closing ? "Encerrando…" : "Confirmar encerramento"}</button>
+                      {error && <p role="alert">{error}</p>}
+                    </details></>}
                 </div>
               </div>
               <div>
@@ -210,12 +238,19 @@ function Row({ p, open, toggle, onChange }: { p: FinanceOverview["projects"][num
                   <dd className="num">{fmt.usd(p.market.volume24hUsd)}</dd>
                   <dt className="text-mist">Taxas geradas (total)</dt>
                   <dd className="num">{p.feesTotalSol == null ? "—" : `${p.feesTotalSol.toFixed(4)} SOL`}</dd>
+                  <dt className="text-mist">Recebido bruto (ledger)</dt>
+                  <dd className="num">{solLabel(p.cash.claimedLamports == null ? null : Number(p.cash.claimedLamports) / 1e9)}</dd>
+                  <dt className="text-mist">Tarifas da rede nos resgates</dt>
+                  <dd className="num">{solLabel(p.cash.networkFeeLamports == null ? null : Number(p.cash.networkFeeLamports) / 1e9)}</dd>
+                  <dt className="text-mist">Rent nos resgates</dt>
+                  <dd className="num">{solLabel(p.cash.rentLamports == null ? null : Number(p.cash.rentLamports) / 1e9)}</dd>
                 </dl>
                 {p.runId && (
                   <Link href={`/app/iniciar/${p.runId}`} className="mt-2 inline-block text-xs underline">
                     Ver execução
                   </Link>
                 )}
+                {!p.runId && (p.tracking || p.cash.pending > 0 || p.venue === "meteora-dbc") && <TrackPanel slug={p.slug} />}
               </div>
             </div>
           </td>
@@ -225,17 +260,31 @@ function Row({ p, open, toggle, onChange }: { p: FinanceOverview["projects"][num
   );
 }
 
+/** Um retry do mesmo formulário conserva o id; uma despesa intencionalmente nova recebe outro. */
+function useCostRequest() {
+  const last = useRef<{ key: string; id: string } | null>(null);
+  return async (kind: string, input: object) => {
+    const key = JSON.stringify([kind, input]);
+    if (last.current?.key !== key) last.current = { key, id: crypto.randomUUID() };
+    const attempt = last.current;
+    const r = await fetch("/api/finance", { method: "POST", headers: { "content-type": "application/json" }, body: JSON.stringify({ kind, data: { ...input, requestId: attempt.id } }) });
+    const j = await r.json();
+    if (!r.ok) throw new Error(j.error ?? "Erro");
+    if (last.current === attempt) last.current = null;
+  };
+}
+
 function FixedCosts({ d, onChange }: { d: FinanceOverview; onChange: () => void }) {
   const [item, setItem] = useState("");
   const [usd, setUsd] = useState("");
   const [since, setSince] = useState(new Date().toISOString().slice(0, 10));
   const [msg, setMsg] = useState<string | null>(null);
+  const post = useCostRequest();
 
   async function add(e: React.FormEvent) {
     e.preventDefault();
-    const r = await fetch("/api/finance", { method: "POST", headers: { "content-type": "application/json" }, body: JSON.stringify({ kind: "fixo", data: { item, usdMonth: Number(usd), since: new Date(since).toISOString() } }) });
-    const j = await r.json();
-    if (!r.ok) return setMsg(j.error ?? "Erro");
+    try { await post("fixo", { item, usdMonth: Number(usd), since: new Date(since).toISOString() }); }
+    catch (e) { return setMsg(e instanceof Error ? e.message : "Erro"); }
     setItem("");
     setUsd("");
     setMsg(null);
@@ -281,12 +330,12 @@ function EntryForm({ projects, fixedSlug, onChange, compact }: { projects: { slu
   const [item, setItem] = useState("");
   const [usd, setUsd] = useState("");
   const [msg, setMsg] = useState<string | null>(null);
+  const post = useCostRequest();
 
   async function add(e: React.FormEvent) {
     e.preventDefault();
-    const r = await fetch("/api/finance", { method: "POST", headers: { "content-type": "application/json" }, body: JSON.stringify({ kind: "lancamento", data: { slug: slug || null, item, usd: Number(usd) } }) });
-    const j = await r.json();
-    if (!r.ok) return setMsg(j.error ?? "Erro");
+    try { await post("lancamento", { slug: slug || null, item, usd: Number(usd) }); }
+    catch (e) { return setMsg(e instanceof Error ? e.message : "Erro"); }
     setItem("");
     setUsd("");
     setMsg(null);
