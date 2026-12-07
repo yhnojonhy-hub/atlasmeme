@@ -1,6 +1,7 @@
 import { NextResponse } from "next/server";
 import { ZodError } from "zod";
-import { getProject, updateProject } from "@/lib/projects/store";
+import { getProject, updateProject, withProjectOperation } from "@/lib/projects/store";
+import { authorizeApi } from "@/lib/session";
 
 export const dynamic = "force-dynamic";
 
@@ -12,10 +13,12 @@ export async function GET(_: Request, ctx: { params: Promise<{ slug: string }> }
 }
 
 export async function PATCH(req: Request, ctx: { params: Promise<{ slug: string }> }) {
+  const { denied } = await authorizeApi(req);
+  if (denied) return denied;
   const { slug } = await ctx.params;
   try {
     const patch = await req.json();
-    const p = await updateProject(slug, patch);
+    const p = await withProjectOperation(slug, () => updateProject(slug, patch, true));
     return NextResponse.json({ ok: true, project: p });
   } catch (e) {
     if (e instanceof ZodError) {

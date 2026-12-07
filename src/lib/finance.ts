@@ -4,11 +4,13 @@ import { getSolUsd } from "./adapters/dexscreener";
 import { solBalance } from "./adapters/meteora";
 import { env } from "./env";
 import { dataPath, readJson, updateJson } from "./jsonstore";
+import { cashLedger, minus, quote, reconcileCosts, solFromLamports, sumKnown, sumLamports, valueUsd, type Cost } from "./ledger";
+import { projectLaunchCosts } from "./ledger-launch";
 import { listRuns } from "./launcher/store";
 import type { Run } from "./launcher/types";
-import type { Project } from "./projects/schema";
-import { listProjects } from "./projects/store";
-import { getTrack, type Track } from "./tracker/store";
+import { confirmedMarket, isRehearsal, type Project } from "./projects/schema";
+import { getProject, listProjects, withProjectOperation } from "./projects/store";
+import { claimableSol, getTrack, marketSnapshot, type Track } from "./tracker/store";
 import { listWallets } from "./wallets/vault";
 
 /**
@@ -17,8 +19,8 @@ import { listWallets } from "./wallets/vault";
  * - Custos de projeto: pagos pela automação (domínio, rent) + lançados à mão (marketing, design…).
  * - Infra fixa (VM, RPC, domínio-base) é mensal, rateada por dia desde `since`, e não é atribuída a um projeto.
  */
-export const FixedCostSchema = z.object({ item: z.string().trim().min(2).max(80), usdMonth: z.number().min(0).max(100_000), since: z.string().optional() });
-export const EntrySchema = z.object({ slug: z.string().trim().min(1).max(80).nullable(), item: z.string().trim().min(2).max(120), usd: z.number().min(0).max(1_000_000), at: z.string().optional() });
+export const FixedCostSchema = z.object({ requestId: z.uuid().optional(), item: z.string().trim().min(2).max(80), usdMonth: z.number().min(0).max(100_000), since: z.string().refine((v) => Number.isFinite(Date.parse(v)), "Data inválida.").optional() });
+export const EntrySchema = z.object({ requestId: z.uuid().optional(), slug: z.string().trim().min(1).max(80).nullable(), item: z.string().trim().min(2).max(120), usd: z.number().min(0).max(1_000_000), at: z.string().optional() });
 
 type FinanceFile = {
   fixed: { id: string; item: string; usdMonth: number; since: string }[];
@@ -32,18 +34,28 @@ export const readFinance = () => readJson<FinanceFile>(FILE, EMPTY);
 
 export async function addFixedCost(input: z.input<typeof FixedCostSchema>) {
   const v = FixedCostSchema.parse(input);
-  const row = { id: randomUUID(), item: v.item, usdMonth: v.usdMonth, since: v.since ?? new Date().toISOString() };
-  await updateJson<FinanceFile>(FILE, EMPTY, (f) => ({ ...f, fixed: [...f.fixed, row] }));
-  return row;
+  const row = { id: v.requestId ?? randomUUID(), item: v.item, usdMonth: v.usdMonth, since: v.since ?? new Date().toISOString() };
+  const f = await updateJson<FinanceFile>(FILE, EMPTY, (f) => {
+    const old = f.fixed.find((x) => x.id === row.id);
+    if (old && (old.item !== row.item || old.usdMonth !== row.usdMonth || (v.since && old.since !== v.since))) throw new Error("Identificador reutilizado para outro custo.");
+    return old ? f : { ...f, fixed: [...f.fixed, row] };
+  });
+  return f.fixed.find((x) => x.id === row.id)!;
 }
 export async function removeFixedCost(id: string) {
   await updateJson<FinanceFile>(FILE, EMPTY, (f) => ({ ...f, fixed: f.fixed.filter((x) => x.id !== id) }));
 }
 export async function addEntry(input: z.input<typeof EntrySchema>) {
   const v = EntrySchema.parse(input);
-  const row = { id: randomUUID(), slug: v.slug, item: v.item, usd: v.usd, at: v.at ?? new Date().toISOString() };
-  await updateJson<FinanceFile>(FILE, EMPTY, (f) => ({ ...f, entries: [...f.entries, row] }));
-  return row;
+  const row = { id: v.requestId ?? randomUUID(), slug: v.slug, item: v.item, usd: v.usd, at: v.at ?? new Date().toISOString() };
+  const save = () => updateJson<FinanceFile>(FILE, EMPTY, async (f) => {
+    const old = f.entries.find((x) => x.id === row.id);
+    if (old && (old.item !== row.item || old.slug !== row.slug || old.usd !== row.usd || (v.at && old.at !== v.at))) throw new Error("Identificador reutilizado para outro lançamento.");
+    if (!old && v.slug && (await getProject(v.slug))?.stage === "encerrado") throw new Error("Projeto encerrado; novas despesas estão suspensas.");
+    return old ? f : { ...f, entries: [...f.entries, row] };
+  });
+  const f = await (v.slug ? withProjectOperation(v.slug, save) : save());
+  return f.entries.find((x) => x.id === row.id)!;
 }
 export async function removeEntry(id: string) {
   await updateJson<FinanceFile>(FILE, EMPTY, (f) => ({ ...f, entries: f.entries.filter((x) => x.id !== id) }));
@@ -56,16 +68,19 @@ export type ProjectFinance = {
   stage: Project["stage"];
   venue: string;
   mint: string | null;
+  launched: boolean;
   runStatus: Run["status"] | null;
   runId: string | null;
   tracking: boolean;
   startedAt: string;
   /** Custos (US$) por origem. */
-  costs: { automation: number; manual: number; total: number; items: { item: string; usd: number; at: string; source: "automação" | "manual" }[] };
-  claimedUsd: number;
+  costs: ReturnType<typeof projectCosts>;
+  cash: ReturnType<typeof cashLedger>;
+  claimedUsd: number | null;
   unclaimedUsd: number | null;
   feesTotalSol: number | null;
-  cashProfitUsd: number;
+  unclaimedSol: number | null;
+  cashProfitUsd: number | null;
   potentialProfitUsd: number | null;
   wallets: { pubkey: string; role: string; sol: number | null; usd: number | null }[];
   walletsUsd: number | null;
@@ -83,17 +98,20 @@ export type FinanceOverview = {
   totals: {
     projects: number;
     launched: number;
-    costsProjectsUsd: number;
+    costsProjectsUsd: number | null;
     infraEntriesUsd: number;
     fixedMonthlyUsd: number;
     fixedToDateUsd: number;
-    costsAllUsd: number;
-    claimedUsd: number;
-    unclaimedUsd: number;
-    cashProfitUsd: number;
-    netResultUsd: number;
-    potentialNetUsd: number;
-    walletsSol: number;
+    costsAllUsd: number | null;
+    claimedUsd: number | null;
+    claimedLamports: string | null;
+    unclaimedUsd: number | null;
+    unclaimedSol: number | null;
+    cashProfitUsd: number | null;
+    netResultUsd: number | null;
+    potentialNetUsd: number | null;
+    potentialProfitUsd: number | null;
+    walletsSol: number | null;
     walletsUsd: number | null;
     burnPerDayUsd: number;
   };
@@ -101,14 +119,21 @@ export type FinanceOverview = {
   infraEntries: FinanceFile["entries"];
 };
 
-function projectCosts(run: Run | undefined, track: Track | null, manual: FinanceFile["entries"]) {
-  // O passo "acompanhamento" copia os custos da run para o track; usar um só para não duplicar.
-  const auto = (track?.costsUsd?.length ? track.costsUsd : run?.costsUsd ?? []).map((c) => ({ ...c, source: "automação" as const }));
+function projectCosts(runs: Run[], track: Track | null, manual: FinanceFile["entries"], cash: ReturnType<typeof cashLedger>, launch: Cost[]) {
+  const { known, uncertain } = reconcileCosts(runs, [...(track?.costsUsd ?? []), ...launch]);
+  const auto = known.map((c) => ({ ...c, source: "automação" as const }));
   const man = manual.map((c) => ({ item: c.item, usd: c.usd, at: c.at, source: "manual" as const }));
-  const items = [...auto, ...man].sort((a, b) => a.at.localeCompare(b.at));
-  const automation = auto.reduce((a, c) => a + c.usd, 0);
+  const chain: (Cost & { source: string })[] = [];
+  for (const r of track?.claimLedger ?? []) {
+    for (const [label, amount] of [["Tarifa da rede", r.networkFeeLamports], ["Rent de contas", r.rentLamports]] as const) {
+      if (amount === "0") continue;
+      chain.push({ item: `${label} · ${r.role} · ${r.phase}`, lamports: amount ?? undefined, at: r.at, usd: valueUsd(amount === null ? null : solFromLamports(amount), r.solUsd), source: "resgate", signature: r.signature });
+    }
+  }
+  const items: (Cost & { source: string })[] = [...auto, ...man, ...chain].sort((a, b) => a.at.localeCompare(b.at));
+  const automation = uncertain.length ? null : sumKnown([...auto.map((c) => c.usd), cash.networkFeesUsd, cash.rentUsd]);
   const manualSum = man.reduce((a, c) => a + c.usd, 0);
-  return { automation, manual: manualSum, total: automation + manualSum, items };
+  return { automation, manual: manualSum, total: sumKnown([automation, manualSum]), items, uncertain };
 }
 
 const balanceCache = new Map<string, { at: number; sol: number }>();
@@ -125,26 +150,32 @@ async function cachedBalance(pubkey: string) {
 }
 
 export async function financeOverview(opts: { balances?: boolean } = {}): Promise<FinanceOverview> {
-  const [projects, runs, wallets, fin, solUsd] = await Promise.all([listProjects(), listRuns(), listWallets(), readFinance(), getSolUsd().catch(() => null)]);
+  const [projects, runs, wallets, fin, rawPrice] = await Promise.all([listProjects(), listRuns(), listWallets(), readFinance(), getSolUsd().catch(() => null)]);
+  const solUsd = quote(rawPrice);
   const runBySlug = new Map<string, Run>();
   for (const r of runs) if (!runBySlug.has(r.slug)) runBySlug.set(r.slug, r);
 
   const rows: ProjectFinance[] = [];
   for (const p of projects) {
-    const run = runBySlug.get(p.slug);
+    const projectRuns = runs.filter((r) => r.slug === p.slug);
+    const run = projectRuns.find((r) => r.id === p.runId) ?? runBySlug.get(p.slug);
     const track = await getTrack(p.slug);
     const manual = fin.entries.filter((e) => e.slug === p.slug);
-    const costs = projectCosts(run, track, manual);
-    const last = track?.snapshots.at(-1) ?? null;
-    const claimedUsd = track?.claimsUsd.reduce((a, c) => a + c.usd, 0) ?? 0;
-    const unclaimedUsd = last?.feesUnclaimedSol != null && solUsd ? last.feesUnclaimedSol * solUsd : null;
+    const cash = cashLedger(track?.claimsUsd ?? [], track?.claimLedger ?? []);
+    const costs = projectCosts(projectRuns, track, manual, cash, await projectLaunchCosts(p, projectRuns, solUsd));
+    const sameMarket = !!track && !isRehearsal(p) && (!p.mint || track.mint === p.mint);
+    const snap = sameMarket ? track.snapshots.at(-1) : null;
+    const last = snap ? marketSnapshot(snap) : null;
+    const claimedUsd = cash.claimedUsd;
+    const unclaimedSol = isRehearsal(p) ? 0 : sameMarket ? claimableSol(track) : p.mint || track ? null : 0;
+    const unclaimedUsd = valueUsd(unclaimedSol, solUsd);
     const ws = wallets.filter((w) => w.slug === p.slug);
     const walletRows = [];
     for (const w of ws) {
       const sol = opts.balances === false ? null : await cachedBalance(w.pubkey);
       walletRows.push({ pubkey: w.pubkey, role: w.role, sol, usd: sol != null && solUsd ? sol * solUsd : null });
     }
-    const walletsUsd = walletRows.some((w) => w.usd != null) ? walletRows.reduce((a, w) => a + (w.usd ?? 0), 0) : null;
+    const walletsUsd = sumKnown(walletRows.map((w) => w.usd));
     rows.push({
       slug: p.slug,
       name: p.name,
@@ -152,16 +183,19 @@ export async function financeOverview(opts: { balances?: boolean } = {}): Promis
       stage: p.stage,
       venue: p.launch?.venue ?? p.launchpad,
       mint: p.mint ?? null,
+      launched: !!confirmedMarket(p, run),
       runStatus: run?.status ?? null,
       runId: run?.id ?? null,
       tracking: p.tracking,
       startedAt: run?.createdAt ?? p.createdAt ?? track?.startedAt ?? "",
       costs,
+      cash,
       claimedUsd,
+      unclaimedSol,
       unclaimedUsd,
-      feesTotalSol: last?.feesClaimedSol != null || last?.feesUnclaimedSol != null ? (last.feesClaimedSol ?? 0) + (last.feesUnclaimedSol ?? 0) : null,
-      cashProfitUsd: claimedUsd - costs.total,
-      potentialProfitUsd: unclaimedUsd == null ? null : claimedUsd + unclaimedUsd - costs.total,
+      feesTotalSol: sumKnown([last?.feesClaimedSol ?? null, last?.feesUnclaimedSol ?? null]),
+      cashProfitUsd: minus(claimedUsd, costs.total),
+      potentialProfitUsd: minus(sumKnown([claimedUsd, unclaimedUsd]), costs.total),
       wallets: walletRows,
       walletsUsd,
       market: {
@@ -182,12 +216,11 @@ export async function financeOverview(opts: { balances?: boolean } = {}): Promis
   const infraEntriesUsd = infraEntries.reduce((a, e) => a + e.usd, 0);
   const fixedMonthlyUsd = fin.fixed.reduce((a, f) => a + f.usdMonth, 0);
   const fixedToDateUsd = fin.fixed.reduce((a, f) => a + (f.usdMonth / 30) * Math.max(0, (Date.now() - Date.parse(f.since)) / 86_400_000), 0);
-  const costsProjectsUsd = rows.reduce((a, r) => a + r.costs.total, 0);
-  const claimedUsd = rows.reduce((a, r) => a + r.claimedUsd, 0);
-  const unclaimedUsd = rows.reduce((a, r) => a + (r.unclaimedUsd ?? 0), 0);
-  const walletsSol = rows.reduce((a, r) => a + r.wallets.reduce((b, w) => b + (w.sol ?? 0), 0), 0);
-  const anyBalance = rows.some((r) => r.walletsUsd != null);
-  const costsAllUsd = costsProjectsUsd + infraEntriesUsd + fixedToDateUsd;
+  const costsProjectsUsd = sumKnown(rows.map((r) => r.costs.total));
+  const claimedUsd = sumKnown(rows.map((r) => r.claimedUsd));
+  const unclaimedUsd = sumKnown(rows.map((r) => r.unclaimedUsd));
+  const walletsSol = sumKnown(rows.flatMap((r) => r.wallets.map((w) => w.sol)));
+  const costsAllUsd = sumKnown([costsProjectsUsd, infraEntriesUsd, fixedToDateUsd]);
   const ownerPk = env("FAROL_OWNER_WALLET");
   let owner: FinanceOverview["owner"] = null;
   if (ownerPk) {
@@ -201,19 +234,22 @@ export async function financeOverview(opts: { balances?: boolean } = {}): Promis
     projects: rows.sort((a, b) => b.startedAt.localeCompare(a.startedAt)),
     totals: {
       projects: rows.length,
-      launched: rows.filter((r) => r.mint).length,
+      launched: rows.filter((r) => r.launched).length,
       costsProjectsUsd,
       infraEntriesUsd,
       fixedMonthlyUsd,
       fixedToDateUsd,
       costsAllUsd,
       claimedUsd,
+      claimedLamports: sumLamports(rows.map((r) => r.cash.claimedLamports)),
       unclaimedUsd,
-      cashProfitUsd: claimedUsd - costsProjectsUsd,
-      netResultUsd: claimedUsd - costsAllUsd,
-      potentialNetUsd: claimedUsd + unclaimedUsd - costsAllUsd,
+      unclaimedSol: sumKnown(rows.map((r) => r.unclaimedSol)),
+      cashProfitUsd: minus(claimedUsd, costsProjectsUsd),
+      netResultUsd: minus(claimedUsd, costsAllUsd),
+      potentialNetUsd: minus(sumKnown([claimedUsd, unclaimedUsd]), costsAllUsd),
+      potentialProfitUsd: minus(sumKnown([claimedUsd, unclaimedUsd]), costsProjectsUsd),
       walletsSol,
-      walletsUsd: anyBalance && solUsd ? walletsSol * solUsd : null,
+      walletsUsd: valueUsd(walletsSol, solUsd),
       burnPerDayUsd: fixedMonthlyUsd / 30,
     },
     fixed: fin.fixed,

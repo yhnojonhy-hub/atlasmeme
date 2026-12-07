@@ -35,6 +35,8 @@ function oauthHeader(method: string, url: string) {
   return `OAuth ${Object.keys(p).sort().map((k) => `${pct(k)}="${pct(p[k])}"`).join(", ")}`;
 }
 
+export class XRejected extends Error {}
+
 export async function postTweet(text: string): Promise<{ id: string; text: string }> {
   if (!xConfigured()) throw new Error("Chaves do X não configuradas.");
   const url = "https://api.x.com/2/tweets";
@@ -42,8 +44,10 @@ export async function postTweet(text: string): Promise<{ id: string; text: strin
     method: "POST",
     headers: { authorization: oauthHeader("POST", url), "content-type": "application/json" },
     body: JSON.stringify({ text }),
+    signal: AbortSignal.timeout(15000),
   });
-  const j = (await res.json()) as { data?: { id: string; text: string }; detail?: string; title?: string };
-  if (!res.ok || !j.data) throw new Error(j.detail ?? j.title ?? `X API HTTP ${res.status}`);
+  const j = await res.json().catch(() => ({})) as { data?: { id: string; text: string }; detail?: string; title?: string };
+  if ([400, 401, 403, 404, 422, 429].includes(res.status)) throw new XRejected(j.detail ?? j.title ?? `X API HTTP ${res.status}`);
+  if (!res.ok || typeof j.data?.id !== "string" || !/^\d+$/.test(j.data.id)) throw new Error(`X: publicação sem confirmação verificável (HTTP ${res.status}).`);
   return j.data;
 }

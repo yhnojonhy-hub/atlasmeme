@@ -33,6 +33,7 @@ function deriveKey(secret: string, salt: Buffer, N = 16384) {
 }
 
 function file(pubkey: string) {
+  if (!/^[1-9A-HJ-NP-Za-km-z]{32,44}$/.test(pubkey)) throw new Error("Endereço de carteira inválido.");
   return dataPath("vault", `${pubkey}.json`);
 }
 
@@ -79,8 +80,9 @@ export async function listWallets(slug?: string) {
   let names: string[] = [];
   try {
     names = await fs.readdir(dir);
-  } catch {
-    return [];
+  } catch (e) {
+    if ((e as NodeJS.ErrnoException).code === "ENOENT") return [];
+    throw e;
   }
   const out: { pubkey: string; role: string; label: string; slug: string; createdAt: string }[] = [];
   for (const n of names) {
@@ -91,12 +93,20 @@ export async function listWallets(slug?: string) {
   return out;
 }
 
-/** Exporta a chave privada em base58 (formato aceito por Phantom/Solflare). Exige o segredo mestre. */
-export async function exportSecret(pubkey: string, providedSecret: string) {
+export class VaultExportDenied extends Error {}
+
+/** Registra apenas metadados; uma falha de auditoria impede a entrega da chave. */
+export async function exportSecret(pubkey: string, providedSecret: string, actor: string) {
   const s = masterSecret();
   const a = Buffer.from(providedSecret);
   const b = Buffer.from(s);
-  if (a.length !== b.length || !timingSafeEqual(a, b)) throw new Error("Segredo inválido.");
+  const record = (result: "autorizada" | "negada") => fs.appendFile(dataPath("wallet-exports.jsonl"),
+    JSON.stringify({ at: new Date().toISOString(), actor, pubkey, result }) + "\n", { mode: 0o600, flush: true });
+  if (a.length !== b.length || !timingSafeEqual(a, b)) {
+    await record("negada");
+    throw new VaultExportDenied("Exportação negada.");
+  }
   const kp = await loadKeypair(pubkey);
+  await record("autorizada");
   return bs58.encode(kp.secretKey);
 }

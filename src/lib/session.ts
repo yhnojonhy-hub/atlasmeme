@@ -11,6 +11,18 @@ export async function apiSession(req: Request): Promise<Session | null> {
   return u ? { ...s, role: u.role } : null;
 }
 
+/** A rota decide antes de ler o corpo ou tocar no estado. O proxy não substitui esta guarda. */
+export async function authorizeApi(req: Request, access: "operador" | "admin" = "operador") {
+  const session = await apiSession(req);
+  if (!session || (access === "admin" && session.uid === "local")) {
+    return { denied: Response.json({ ok: false, error: "Autenticação necessária." }, { status: 401 }) } as const;
+  }
+  if (access === "admin" && session.role !== "admin") {
+    return { denied: Response.json({ ok: false, error: "Só administradores." }, { status: 403 }) } as const;
+  }
+  return { session } as const;
+}
+
 /** Sessão + usuário atual para componentes de servidor (verificação autoritativa). */
 export async function currentUser(): Promise<{ session: Session; user: PublicUser | null } | null> {
   if (!authEnabled()) return { session: { uid: "local", role: "admin", exp: Infinity, via: "token" }, user: null };

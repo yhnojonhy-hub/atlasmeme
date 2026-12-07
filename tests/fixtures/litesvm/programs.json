@@ -1,0 +1,20 @@
+{
+  "dbc": {
+    "address": "dbcij3LWUppWqq96dh6gJWwBifmcGfLSB5D4DuSMaqN",
+    "url": "https://raw.githubusercontent.com/MeteoraAg/dynamic-bonding-curve-sdk/a13081cb03131fc12a36eb6c4ebd04235ca5824b/packages/dynamic-bonding-curve/tests/fixtures/dynamic_bonding_curve.so",
+    "size": 1694656,
+    "sha256": "85f43457764052cb243060c3c6eed131861cf89419b121a2ea5a6f6009b52c7e"
+  },
+  "damm": {
+    "address": "cpamdpZCGKUy5JxQXB4dcpGPiikHawvSWAd6mEn1sGG",
+    "url": "https://raw.githubusercontent.com/MeteoraAg/damm-v2-sdk/10e8ca3171e467265438bad0de234f5e487c962d/tests/fixtures/cp_amm.so",
+    "size": 1429448,
+    "sha256": "586ed1f98c38db6cc4f3f03382575a2ae82671c0532a29aeddd8aa77c56924c9"
+  },
+  "metadata": {
+    "address": "metaqbxxUerdq28cj1RbAWkYQm3ybzjb6a8bt518x1s",
+    "url": "https://raw.githubusercontent.com/MeteoraAg/dynamic-bonding-curve/4d8f638bca11ddd6e9a84bde3d8077abd4fbc127/tests/fixtures/metaplex.so",
+    "size": 793991,
+    "sha256": "a9e3bd2c9429a03900900c7b703f40a2d7f545bd19f2eb6ff53a81b85109e6e7"
+  }
+}

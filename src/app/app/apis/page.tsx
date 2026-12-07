@@ -9,19 +9,20 @@ export default function Page() {
       <div>
         <h1 className="text-3xl font-bold">APIs e integrações</h1>
         <p className="mt-1 max-w-2xl text-ink-soft">
-          Cada integração declara o que faz, o que não faz, quanto tempo fica em cache e se está no ar agora. Nada escondido.
+          Consulte as leituras do RPC Solana e do DEX Screener. Emissão e resgate têm indicadores próprios;
+          uma chave configurada não comprova que o serviço ou a escrita funcionam.
         </p>
       </div>
 
       <ApiStatus />
 
-      <Section title="Como a latência é tratada" lead="O que torna a leitura rápida sem inventar número.">
+      <Section title="Como interpretar o diagnóstico">
         <div className="grid gap-3 sm:grid-cols-2 lg:grid-cols-4">
           {[
-            ["Cache por tipo", "Pares 15 s, mint 5 min, saúde 30 s. A hora da leitura sempre aparece."],
-            ["Uma rota por aba", "A aba pede ao servidor um agregado; sem N+1 no navegador."],
-            ["Timeout e falha visível", "6–7 s por chamada. Falha vira estado “pendente”, não zero."],
-            ["Mesmo host", "Front e API no mesmo processo/VM; RPC na região mais próxima."],
+            ["Processo vivo", "/api/health?quick=1 responde sem consultar provedores. Serve ao healthcheck do container."],
+            ["Leituras", "/api/health retorna 200 quando há slot da rede esperada e pares Solana de wSOL; se alguma leitura não for confirmada, retorna 503."],
+            ["Atualização", "O painel consulta a cada 30 segundos. Se não receber um diagnóstico válido, deixa de mostrar os indicadores anteriores como atuais."],
+            ["Configuração", "O cofre e os serviços opcionais não são exercitados. Pré-requisitos de escrita não confirmam saldo, autorização de um projeto ou sucesso de uma transação."],
           ].map(([t, d]) => (
             <div key={t} className="card p-4">
               <div className="font-semibold">{t}</div>

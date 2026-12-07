@@ -20,14 +20,14 @@ em **espera** e diz o que falta.
 | 3 | Site | publica `/p/slug` com carteiras declaradas, alocações, políticas e avisos | — |
 | 4 | Domínio | verifica, registra `.xyz` (≤ `PORKBUN_MAX_USD`) e aponta DNS para `FAROL_PUBLIC_IP` | chaves Porkbun (senão pula) |
 | 5 | Social | bio, anúncio, calendário de 7 dias, regras; publica o anúncio na conta oficial do X | chaves X (senão só gera o kit) |
-| 6 | Curva | configura a Meteora DBC: taxa fixa (padrão 2%), parte da operação/tesouraria, market cap inicial e de graduação, migração para DAMM v2 com 100% da LP travada, vesting da equipe | — |
-| 7 | Lançamento | cria config + pool on-chain, grava mint, inicia acompanhamento | `FAROL_LAUNCH_ENABLED=1`, SOL na carteira de operação, confirmação |
-| 8 | Listagem | confirma indexação no DEX Screener, gera links (Jupiter, Solscan, Meteora, Birdeye) e lista submissões manuais | — |
+| 6 | Curva | configura a Meteora DBC: taxa, divisão operação/tesouraria, market caps e migração para DAMM v2. A trava da LP é uma leitura posterior, não uma garantia do passo | — |
+| 7 | Lançamento | cria config + pool on-chain, grava mint e recibo, inicia acompanhamento | `FAROL_LAUNCH_ENABLED=1`, URL pública HTTPS, SOL consultado na carteira de operação e confirmação |
+| 8 | Listagem | observa o DEX Screener, gera links e lista submissões manuais. Link não é indexação, rota nem selo | — |
 | 9 | Acompanhamento | monitor a cada minuto: preço, liquidez, progresso da curva, taxas acumuladas, P&L em caixa, alertas | — |
 
 ## Acesso, administração e financeiro
 
-**Login por e-mail e senha.** Ativo quando há `FAROL_SECRET` (assina o cookie de sessão httpOnly, HMAC-SHA256, 14 dias).
+**Login por e-mail e senha.** O cookie httpOnly é assinado por `FAROL_SESSION_SECRET` (HMAC-SHA256, 14 dias), distinto de `FAROL_SECRET`.
 Senhas ficam só como hash scrypt em `data/users.json`. Primeiro administrador: `FAROL_ADMIN_EMAIL` + `FAROL_ADMIN_PASSWORD`
 no `.env`, reinicie, entre em `/entrar` e remova a senha do `.env`; o painel pede a troca no primeiro acesso.
 Scripts usam o header `x-farol-token` (`FAROL_ADMIN_TOKEN`). Padrão do guia oficial do Next.js 16: o `proxy.ts` só
@@ -39,7 +39,7 @@ valida a assinatura (checagem otimista), o layout de `/app` e cada rota de API f
 | `/app/financeiro` | admin | lucro em caixa, a reclamar, custos por projeto (automação + manuais), infra fixa mensal rateada por dia, resultado líquido, saldo das carteiras |
 | `/app/iniciar`, demais abas | admin e operador | operar projetos |
 | `/app/conta` | todos | trocar a própria senha |
-| `/p/<slug>`, leituras `GET /api/*` | público | sites e dados públicos |
+| `/p/<slug>` e leituras públicas | público | site do projeto e consultas de mercado; caixa, carteiras e execuções exigem sessão |
 
 Papéis: **admin** (tudo) e **operador** (opera projetos, não vê financeiro nem usuários). Sempre deve existir ao menos um admin.
 As APIs que escrevem ou gastam (`/api/runs*`, `/api/wallets`, `/api/users`, `/api/finance`, `/api/projects/*/claim`,
@@ -48,8 +48,7 @@ As APIs que escrevem ou gastam (`/api/runs*`, `/api/wallets`, `/api/users`, `/ap
 O monitor roda dentro do processo (`src/instrumentation.ts`) e grava em `data/track/<slug>.json`. O botão
 **Reclamar taxas** envia as taxas acumuladas para as carteiras de operação e tesouraria.
 
-Modelo de referência: [h081.xyz](https://www.h081.xyz/) — site estático barato, domínio .xyz, Meteora DBC
-com 2% de taxa, LP travada após graduação, página de fatos e riscos, carteiras declaradas.
+Referência de apresentação: [h081.xyz](https://www.h081.xyz/). No Atlas, taxa, vesting, trava e listagem só aparecem como fatos quando há leitura ou recibo correspondente.
 
 ### Como a sua carteira entra
 
@@ -57,8 +56,8 @@ O AtlasMeme **não importa chaves privadas de carteiras pessoais**. O fluxo é:
 
 1. Sua Phantom/Ledger é a **carteira principal**: informe só o endereço público em `FAROL_OWNER_WALLET`. Ela aparece no
    Financeiro com saldo.
-2. Cada projeto ganha duas carteiras próprias (operação e tesouraria), geradas e cifradas pelo cofre. O passo 7 pede que
-   você envie ~0,1 SOL da carteira principal para a de operação; só essa carteira assina o lançamento.
+2. Cada projeto ganha duas carteiras próprias (operação e tesouraria), geradas e cifradas pelo cofre. O passo 7 mostra
+   o custo consultado no RPC para a carteira de operação; só essa carteira assina a emissão.
 3. As taxas caem nas carteiras do projeto; o repasse para a carteira principal é uma transferência normal (Phantom ou
    exportando a chave do cofre com `FAROL_SECRET`).
 
@@ -74,10 +73,16 @@ Se uma chave privada vazar (colada em chat, e-mail, print), a carteira está com
 ## Rodar localmente
 
 ```bash
-npm install
-cp .env.example .env        # opcional: HELIUS_API_KEY
+npm ci
+cp .env.example .env
+npm test                    # inclui a simulação local; o script baixa os programas públicos verificados
 npm run dev                 # http://localhost:3000
 ```
+
+O procedimento de atualização, backup e sessão está em [docs/operacao.md](docs/operacao.md).
+O ciclo de publicação, prova de mercado e encerramento está em [docs/ciclo.md](docs/ciclo.md).
+Dependências e o alerta residual de `bigint-buffer` estão em [docs/dependencias.md](docs/dependencias.md).
+A simulação está em [docs/simulacao.md](docs/simulacao.md).
 
 ## Estrutura
 
@@ -119,19 +124,20 @@ data/                    projects.json, hostnames.json, runs.json, users.json, f
 
 ## Deploy na VM (Docker)
 
+A produção usa `deploy/docker-compose.prod.yml` e o volume já montado. Não rode o Compose da raiz nessa VM.
+O passo a passo está em [docs/operacao.md](docs/operacao.md).
+
 ```bash
-# na VM
-bash deploy/vm-setup.sh
-cp .env.example .env && nano .env      # HELIUS_API_KEY, FAROL_PORT, FAROL_PUBLIC_URL
-docker compose up -d --build
-curl -s 'http://localhost:3040/api/health?quick=1'   # liveness (sem consultar terceiros)
-curl -s  http://localhost:3040/api/health             # estado de cada integração
+curl -s 'http://127.0.0.1:3040/api/health?quick=1'   # processo vivo, sem consultar terceiros
+curl -s  http://127.0.0.1:3040/api/health             # leituras de RPC e DEX; 503 se alguma não for comprovada
 ```
+
+`/api/health` sem `quick` não declara emissão nem resgate como testados. Uma chave configurada fica como “não testada”.
 
 O build do `npm ci` usa a rede do host (`build.network: host`) e o container usa DNS IPv4 explícito
 (`1.1.1.1`, `8.8.8.8`): evita falhas `EAI_AGAIN` em VMs cujo DNS upstream é só IPv6.
 
-Do Windows: `.\deploy\deploy-from-windows.ps1 -Host <ip> -User <usuario>`.
+Do Windows, o empacotamento e a ativação estão em `deploy/deploy-from-windows.ps1`. O modo de produção é `Prod`.
 
 O container escuta na porta 3040 (não usa 3000, para não cruzar com outros serviços da VM) e publica em `FAROL_PORT` (padrão 3040). Para expor um domínio:
 
@@ -153,6 +159,6 @@ Com `FAROL_BASE_DOMAIN=seu-dominio.com`, cada projeto responde em `https://<slug
 
 ## Latência
 
-- Cache por tipo de dado (pares 15 s, mint 5 min, saúde 30 s), com hora da leitura visível.
+- Cache por tipo de dado (pares 15 s, mint 5 min). O painel de APIs consulta o diagnóstico a cada 30 s; isso não é cache da resposta.
 - Uma rota BFF por aba; timeouts de 6–7 s; falha vira estado "pendente", nunca zero.
 - Front e API no mesmo processo; Caddy com compressão e cache imutável para estáticos.

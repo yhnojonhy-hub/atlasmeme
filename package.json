@@ -6,16 +6,18 @@
     "dev": "next dev",
     "build": "next build",
     "start": "next start",
+    "test": "node --require ./tests/register.cjs --test \"tests/**/*.test.cjs\"",
     "lint": "eslint"
   },
   "dependencies": {
+    "@meteora-ag/cp-amm-sdk": "1.5.1",
     "@meteora-ag/dynamic-bonding-curve-sdk": "^2.0.0",
     "@solana/web3.js": "^1.99.0",
     "bn.js": "^5.2.5",
     "bs58": "^6.0.0",
-    "next": "16.4.3",
-    "react": "19.3.0",
-    "react-dom": "19.3.0",
+    "next": "16.5.0",
+    "react": "19.3.1",
+    "react-dom": "19.3.1",
     "zod": "^4.6.7"
   },
   "devDependencies": {
@@ -25,8 +27,16 @@
     "@types/react": "^19",
     "@types/react-dom": "^19",
     "eslint": "^9",
-    "eslint-config-next": "16.4.3",
+    "eslint-config-next": "16.5.0",
     "tailwindcss": "^4",
     "typescript": "^5"
+  },
+  "overrides": {
+    "@coral-xyz/anchor": {
+      "toml@^3.0.0": "^5.0.1"
+    },
+    "@solana/web3.js": {
+      "jayson@^4.3.0": "^5.1.0"
+    }
   }
 }

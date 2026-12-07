@@ -1,14 +1,18 @@
 /**
- * Tabela oficial de taxas do Pump.fun / PumpSwap.
- * Fonte: https://pump.fun/docs/fees (página atualizada em 17/10/2026).
- * Papel no Farol: calcular a taxa efetiva do criador por fase e faixa de market cap.
- * A taxa muda com o market cap — não é 0,30% para sempre.
+ * Modelo educacional de swaps diretos SOL/USDC; não é a tabela da Meteora.
+ * Fonte: https://pump.fun/docs/fees. Limites superiores exclusivos no modelo.
  */
 export const PUMP_FEES = {
-  name: "Pump.fun — tabela de taxas",
+  name: "Pump.fun — taxas-base (referência educacional)",
   url: "https://pump.fun/docs/fees",
-  role: "Taxa do criador por fase (curva ou PumpSwap) e por faixa de market cap.",
-  updatedAt: "2026-10-17",
+  role: "Curva e pool canônico PumpSwap, pares SOL/USDC. Não estima taxas da Meteora.",
+  updatedAt: "2026-12-04",
+  scope: "Swap direto; não inclui Block0, taxa de interface/rede, rotas, pares personalizados nem pools não canônicos.",
+  block0: {
+    effectiveFrom: "2026-12-04",
+    rate: null, // Definida no programa no momento do swap, nunca estimada aqui.
+    description: "Adicional do protocolo nas compras e vendas na curva no bloco da criação. Não se aplica à carteira designada como criadora, a blocos posteriores, nem a moedas anteriores ao upgrade de 27/11/2026. Não incide em swap direto no PumpSwap; em rotas pode ser cobrado em outra perna. Independe da interface.",
+  },
 };
 
 export type Tier = { upTo: number; creator: number; protocol: number; lp: number };
@@ -42,7 +46,7 @@ export const SOL_TIERS: Tier[] = [
   { upTo: Infinity, creator: 0.0005, protocol: 0.0005, lp: 0.002 },
 ];
 
-/** Market cap em USDC (para moedas pareadas com USDC). */
+/** Market cap em USDC; faixas oficiais adjacentes de taxas idênticas estão agrupadas. */
 export const USDC_TIERS: Tier[] = [
   { upTo: 59_000, creator: 0.003, protocol: 0.0093, lp: 0.0002 },
   { upTo: 300_000, creator: 0.0095, protocol: 0.0005, lp: 0.002 },
@@ -89,6 +93,7 @@ export function creatorRate(phase: Phase, mcap: number, quote: Quote = "SOL") {
   return tierFor(mcap, quote).creator;
 }
 
+/** Total base do pool, não o custo integral da transação. */
 export function totalRate(phase: Phase, mcap: number, quote: Quote = "SOL") {
   if (phase === "curva") return CURVE_FEE.creator + CURVE_FEE.protocol + CURVE_FEE.lp;
   const t = tierFor(mcap, quote);

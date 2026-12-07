@@ -1,139 +1,125 @@
 "use client";
 
-import { useMemo, useState } from "react";
+import Link from "next/link";
+import { useState } from "react";
 import { fmt } from "@/lib/format";
-import { killSignals, periodProfit, runway, saas } from "@/lib/metrics/business";
+import { assessPilot, periodProfit, readNumber, recurringBurn, runway, saas } from "@/lib/metrics/business";
 import { Alert, Field, Section, Stat } from "./ui";
 
-export function BusinessCalc() {
-  // Software e serviços
-  const [customers, setCustomers] = useState(3);
-  const [price, setPrice] = useState(499);
-  const [variableRate, setVariableRate] = useState(0.1);
-  const [fixed, setFixed] = useState(1799);
-  const [churn, setChurn] = useState(0.08);
-  // Token como complemento
-  const [feesClaimed, setFeesClaimed] = useState(600);
-  const [implementation, setImplementation] = useState(0);
-  const [marketing, setMarketing] = useState(500);
-  const [taxes, setTaxes] = useState(0.15);
-  const [cash, setCash] = useState(15931);
-  // Sinais de interrupção
-  const [selfTrading, setSelfTrading] = useState(false);
-  const [teamSelling, setTeamSelling] = useState(false);
+const initial = {
+  customers: "3", price: "499", variableRate: "0.1", fixed: "1799", churn: "0.08",
+  fees: "0", implementation: "0", marketing: "500", taxes: "0.15", cash: "15931",
+  cac: "", contribution: "", retention: "",
+};
+const reviews = {
+  needsSelfTradingToHoldMetrics: "Os indicadores dependem de a equipe negociar o próprio token?",
+  dependsOnTeamSelling: "A operação depende de vender a posição da equipe?",
+  criticalVulnerability: "Há vulnerabilidade crítica aberta?",
+  unresolvedLegalIssue: "Há incompatibilidade jurídica não resolvida?",
+};
+type Review = keyof typeof reviews;
 
-  const s = useMemo(
-    () => saas({ payingCustomers: customers, monthlyPrice: price, variableCostRate: variableRate, fixedMonthly: fixed, monthlyChurnRate: churn }),
-    [customers, price, variableRate, fixed, churn],
-  );
-  const p = useMemo(() => {
-    const inflowPreTax = feesClaimed + s.mrr + implementation;
-    return periodProfit({
-      creatorFeesClaimed: feesClaimed,
-      mrr: s.mrr,
-      implementationFees: implementation,
-      opex: fixed + s.variable,
-      marketing,
-      taxesEstimate: inflowPreTax * taxes,
-    });
-  }, [feesClaimed, s.mrr, s.variable, implementation, fixed, marketing, taxes]);
-  const rw = useMemo(() => runway({ cash, monthlyBurn: -p.profit }), [cash, p.profit]);
-  const kills = killSignals({
-    cac: null,
-    contributionPerParticipant: 0,
-    retention30d: 1,
-    needsSelfTradingToHoldMetrics: selfTrading,
-    dependsOnTeamSelling: teamSelling,
-    criticalVulnerability: false,
-    unresolvedLegalIssue: false,
+export function BusinessCalc() {
+  const [form, setForm] = useState(initial);
+  const [answers, setAnswers] = useState<Record<Review, boolean | null>>({
+    needsSelfTradingToHoldMetrics: null, dependsOnTeamSelling: null, criticalVulnerability: null, unresolvedLegalIssue: null,
   });
-  const feeShare = p.inflow > 0 ? feesClaimed / p.inflow : 0;
+  const input = (key: keyof typeof initial, label: string, hint?: string, min: number | undefined = 0, max?: number, step: number | "any" = "any") => (
+    <Field label={label} hint={hint}>
+      <input className="input num" type="number" min={Number.isFinite(min) ? min : undefined} max={max} step={step} value={form[key]}
+        onChange={(e) => setForm({ ...form, [key]: e.target.value })} />
+    </Field>
+  );
+  const customers = readNumber(form.customers), price = readNumber(form.price), fixed = readNumber(form.fixed);
+  const variableRate = readNumber(form.variableRate, 0, 1), churn = readNumber(form.churn, 0, 1);
+  const fees = readNumber(form.fees), implementation = readNumber(form.implementation), cash = readNumber(form.cash);
+  const marketing = readNumber(form.marketing), taxes = readNumber(form.taxes, 0, 1);
+  const s = customers !== null && Number.isInteger(customers) && price !== null && fixed !== null && variableRate !== null
+    ? saas({ payingCustomers: customers, monthlyPrice: price, variableCostRate: variableRate, fixedMonthly: fixed, monthlyChurnRate: churn }) : null;
+  const p = s && fees !== null && implementation !== null && fixed !== null && marketing !== null && taxes !== null
+    ? periodProfit({ creatorFeesClaimed: fees, mrr: s.mrr, implementationFees: implementation, opex: fixed + s.variable,
+      marketing, taxesEstimate: (s.mrr + fees + implementation) * taxes }) : null;
+  const burn = s && fixed !== null && marketing !== null && taxes !== null
+    ? recurringBurn({ mrr: s.mrr, variable: s.variable, fixed, monthlyMarketing: marketing, taxRate: taxes }) : null;
+  const rw = cash !== null && burn !== null ? runway({ cash, monthlyBurn: burn }) : null;
+  const retention = readNumber(form.retention, 0, 100);
+  const assessment = assessPilot({
+    ...answers, cac: readNumber(form.cac), contributionPerParticipant: readNumber(form.contribution, -Infinity),
+    retention30d: retention === null ? null : retention / 100,
+  });
 
   return (
     <div className="space-y-8">
-      <Section title="Máquina do mês" lead="Entradas são só caixa recebido. Saídas incluem opex, custo variável, marketing e uma estimativa de impostos.">
+      <Section title="Resultado do mês e fôlego de caixa" lead="Cenário manual em US$, não um extrato. Considere apenas assinaturas pagas, implantações recebidas e taxas já creditadas à operação.">
         <div className="grid gap-3 sm:grid-cols-2 lg:grid-cols-4">
-          <Stat label="Entradas" value={fmt.usd(p.inflow)} hint={`${fmt.pct1(feeShare)} vêm de taxas do criador`} />
-          <Stat label="Saídas" value={fmt.usd(p.outflow)} />
-          <Stat label="Resultado do mês" value={fmt.usd(p.profit)} tone={p.profit >= 0 ? "good" : "bad"} />
-          <Stat label="Runway" value={rw.label} tone={rw.months === Infinity ? "good" : rw.months < 3 ? "bad" : "default"} hint={`caixa ${fmt.usd(cash)}`} />
+          <Stat label="Entradas" value={fmt.usd2(p?.inflow)}
+            hint={p && p.inflow > 0 && fees !== null ? `${fmt.pct1(fees / p.inflow)} em taxas de token` : undefined} />
+          <Stat label="Saídas (com imposto estimado)" value={fmt.usd2(p?.outflow)} />
+          <Stat label="Resultado estimado do mês" value={fmt.usd2(p?.profit)} tone={p && p.profit < 0 ? "bad" : "default"} />
+          <Stat label="Runway recorrente" value={rw?.label ?? "—"} tone={rw && rw.months < 3 ? "bad" : "default"}
+            hint={burn === null ? "faltam dados recorrentes" : `Queima líquida mensal: ${fmt.usd2(burn)}; saldo livre: ${fmt.usd2(cash)}`} />
         </div>
+        <p className="text-sm text-ink-soft">Runway usa o saldo livre dividido pela queima mensal: estrutura fixa + custo variável + marketing recorrente + impostos sobre assinaturas − assinaturas recebidas. Implantações e taxas de token afetam o mês, não o burn recorrente.</p>
+        {(!p || !rw) && <Alert tone="warn">Confira os campos do orçamento. Valor em branco não equivale a zero.</Alert>}
+        {p && p.inflow > 0 && fees !== null && fees / p.inflow > 0.6 && <Alert tone="warn">Mais de 60% das entradas vieram de taxas de token. Essa receita variável não entra no cálculo do runway recorrente.</Alert>}
       </Section>
 
       <div className="grid gap-6 lg:grid-cols-2">
         <Section title="Software e serviços" lead="Receita recorrente é a parte previsível. O preço é hipótese até haver pagante.">
           <div className="card grid gap-4 p-5 sm:grid-cols-2">
-            <Field label="Clientes pagantes">
-              <input className="input num" type="number" min={0} value={customers} onChange={(e) => setCustomers(Number(e.target.value))} />
-            </Field>
-            <Field label="Mensalidade (US$)">
-              <input className="input num" type="number" min={0} value={price} onChange={(e) => setPrice(Number(e.target.value))} />
-            </Field>
-            <Field label="Custo variável / receita" hint="0 a 1">
-              <input className="input num" type="number" min={0} max={1} step={0.05} value={variableRate} onChange={(e) => setVariableRate(Number(e.target.value))} />
-            </Field>
-            <Field label="Churn mensal" hint="0 a 1">
-              <input className="input num" type="number" min={0} max={1} step={0.01} value={churn} onChange={(e) => setChurn(Number(e.target.value))} />
-            </Field>
-            <Field label="Estrutura fixa mensal (US$)" hint="opex do piloto: 1 799 no orçamento base">
-              <input className="input num" type="number" min={0} value={fixed} onChange={(e) => setFixed(Number(e.target.value))} />
-            </Field>
+            {input("customers", "Clientes que pagaram no mês", undefined, 0, undefined, 1)}
+            {input("price", "Mensalidade recebida por cliente (US$)")}
+            {input("variableRate", "Custo variável / assinaturas", "Fração de 0 a 1", 0, 1)}
+            {input("churn", "Churn mensal", "Fração de 0 a 1", 0, 1)}
+            {input("fixed", "Estrutura fixa mensal (US$)")}
           </div>
           <div className="grid gap-3 sm:grid-cols-3">
-            <Stat label="MRR" value={fmt.usd(s.mrr)} />
-            <Stat label="Pagantes no equilíbrio" value={s.breakevenCustomers ?? "—"} hint="só com assinatura, sem taxas de token" />
-            <Stat label="LTV por cliente" value={fmt.usd(s.ltv)} hint={s.lifetimeMonths ? `${s.lifetimeMonths.toFixed(0)} meses de vida média` : "churn zero"} />
+            <Stat label="Assinaturas mensais (MRR)" value={fmt.usd2(s?.mrr)} />
+            <Stat label="Pagantes para cobrir a estrutura" value={s?.breakevenCustomers ?? "—"} hint="após custo variável; antes de marketing e impostos" />
+            <Stat label="LTV de contribuição" value={fmt.usd2(s?.ltv)} hint="mensalidade líquida de custo variável ÷ churn; indefinido com churn zero ou desconhecido" />
           </div>
         </Section>
 
-        <Section title="Token como complemento" lead="Taxas do criador entram quando reclamadas. Projete-as na aba Taxas; aqui entra o valor recebido.">
+        <Section title="Orçamento e recebimentos" lead="Use a mesma moeda e período. Não some transferências entre carteiras próprias às receitas.">
           <div className="card grid gap-4 p-5 sm:grid-cols-2">
-            <Field label="Taxas do criador reclamadas (US$)">
-              <input className="input num" type="number" min={0} value={feesClaimed} onChange={(e) => setFeesClaimed(Number(e.target.value))} />
-            </Field>
-            <Field label="Implantações cobradas (US$)">
-              <input className="input num" type="number" min={0} value={implementation} onChange={(e) => setImplementation(Number(e.target.value))} />
-            </Field>
-            <Field label="Marketing e aquisição (US$)">
-              <input className="input num" type="number" min={0} value={marketing} onChange={(e) => setMarketing(Number(e.target.value))} />
-            </Field>
-            <Field label="Impostos estimados" hint="fração das entradas">
-              <input className="input num" type="number" min={0} max={1} step={0.01} value={taxes} onChange={(e) => setTaxes(Number(e.target.value))} />
-            </Field>
-            <Field label="Caixa disponível (US$)" hint="15 931 = orçamento base com contingência">
-              <input className="input num" type="number" min={0} value={cash} onChange={(e) => setCash(Number(e.target.value))} />
-            </Field>
+            {input("fees", "Taxas de token recebidas (US$)", "Somente a parcela própria, confirmada na carteira")}
+            {input("implementation", "Implantações avulsas recebidas (US$)")}
+            {input("marketing", "Marketing e aquisição recorrentes (US$/mês)")}
+            {input("taxes", "Imposto estimado sobre entradas", "Fração de 0 a 1; hipótese do cenário", 0, 1)}
+            {input("cash", "Saldo livre em custódia hoje (US$)", "Caixa próprio disponível, líquido dos valores de terceiros e compromissos já reservados; exclui pool, vesting e taxas pendentes")}
           </div>
-          <div className="card space-y-2 p-5 text-sm">
-            <label className="flex items-center gap-2">
-              <input type="checkbox" checked={selfTrading} onChange={(e) => setSelfTrading(e.target.checked)} />
-              Os indicadores só se mantêm se a equipe negociar o próprio token
-            </label>
-            <label className="flex items-center gap-2">
-              <input type="checkbox" checked={teamSelling} onChange={(e) => setTeamSelling(e.target.checked)} />
-              O caixa depende de vender a posição da equipe
-            </label>
-          </div>
+          <Link className="text-sm underline" href="/app/fees">Consultar as hipóteses de taxas, separadas por protocolo</Link>
         </Section>
       </div>
 
-      {kills.length > 0 ? (
-        <Alert tone="bad">
-          <strong>Critério de interrupção disparado.</strong>
-          <ul className="mt-1 list-disc pl-5">
-            {kills.map((k) => (
-              <li key={k}>{k}</li>
+      <Section title="Interromper ou continuar?" lead="Compare CAC e contribuição da mesma coorte e do mesmo período. Não preencha lacunas com zero.">
+        <div className="card grid gap-4 p-5 sm:grid-cols-3">
+          {input("cac", "CAC por participante retido (US$)", "Gasto de aquisição ÷ participantes retidos em 30 dias")}
+          {input("contribution", "Contribuição por participante (US$)", "Receita menos custo de atendimento por retido; pode ser negativa", -Infinity)}
+          {input("retention", "Retenção em 30 dias (%)", "0 a 100; abaixo de 10% é critério de interrupção", 0, 100)}
+          {(Object.keys(reviews) as Review[]).map((key) => (
+            <Field label={reviews[key]} key={key}>
+              <select className="input" value={answers[key] === null ? "" : answers[key] ? "sim" : "nao"}
+                onChange={(e) => setAnswers({ ...answers, [key]: e.target.value === "" ? null : e.target.value === "sim" })}>
+                <option value="">Não avaliado</option><option value="nao">Não</option><option value="sim">Sim</option>
+              </select>
+            </Field>
+          ))}
+        </div>
+        <Link className="text-sm underline" href="/app/comunidade">Calcular CAC e retenção da coorte em Comunidade</Link>
+        <Alert tone={assessment.status === "interromper" ? "bad" : assessment.status === "incompleto" ? "warn" : "info"}>
+          <strong>{assessment.status === "interromper" ? "Interromper novos gastos e submeter o piloto à governança."
+            : assessment.status === "incompleto" ? "Avaliação incompleta."
+            : "Nenhum critério de interrupção identificado nos dados informados."}</strong>
+          {assessment.signals.length > 0 && <ul className="mt-1 list-disc pl-5">
+            {assessment.signals.map((reason) => (
+              <li key={reason}>{reason}</li>
             ))}
-          </ul>
-          Nenhum desses sinais melhora aumentando o número de carteiras.
+          </ul>}
+          {assessment.missing.length > 0 && <p>Dados pendentes ou inválidos: {assessment.missing.join("; ")}.</p>}
+          <p>Isso não aprova a emissão, nem garante retorno. <Link className="underline" href="/app/lancamento">Ver critérios e prestação de contas no checklist.</Link></p>
         </Alert>
-      ) : (
-        <Alert tone={feeShare > 0.6 ? "warn" : "good"}>
-          {feeShare > 0.6
-            ? "Mais de 60% das entradas vêm de taxas do criador. Isso é receita variável; não financie estrutura fixa com ela."
-            : "Receita recorrente cobre a maior parte das entradas. Taxas do criador entram como complemento."}
-        </Alert>
-      )}
+      </Section>
     </div>
   );
 }

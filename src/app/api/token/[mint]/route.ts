@@ -11,6 +11,6 @@ export async function GET(_: Request, ctx: { params: Promise<{ mint: string }> }
   }
   const info = await getMintInfo(mint);
   return NextResponse.json(info, {
-    headers: { "cache-control": "public, max-age=60, stale-while-revalidate=300" },
+    headers: { "cache-control": "no-store" },
   });
 }

@@ -1,0 +1,20 @@
+version: 2
+updates:
+  - package-ecosystem: npm
+    directory: "/"
+    schedule:
+      interval: weekly
+    ignore:
+      # Ambos os SDKs Meteora usam a API 1.x (Connection, PublicKey, Transaction).
+      # Bloqueia apenas a migração de API; correções de segurança 1.x continuam elegíveis.
+      - dependency-name: "@solana/web3.js"
+        versions: [">=2.0.0"]
+    groups:
+      next:
+        patterns: ["next", "eslint-config-next"]
+      react:
+        patterns: ["react", "react-dom"]
+  - package-ecosystem: github-actions
+    directory: "/"
+    schedule:
+      interval: weekly

@@ -3,6 +3,7 @@
 import { useRouter } from "next/navigation";
 import { useMemo, useState } from "react";
 import { fmt } from "@/lib/format";
+import { BriefSchema } from "@/lib/launcher/types";
 import { Alert, Field } from "./ui";
 
 /**
@@ -38,24 +39,26 @@ export function StartForm() {
     setError(null);
     setBusy(true);
     try {
+      const parsed = BriefSchema.safeParse({
+        name: name.trim(),
+        ticker: ticker.trim(),
+        theme: theme.trim(),
+        about,
+        links: { x, telegram, discord: "" },
+        tradingFeeBps: feeBps,
+        creatorSharePct: creatorShare,
+        initialMarketCapSol: initialMcap,
+        migrationMarketCapSol: migrationMcap,
+        teamAllocationPct: teamPct,
+        teamVestingMonths: teamPct ? vesting : 0,
+        wantOwnDomain: ownDomain,
+        autoLaunch,
+      });
+      if (!parsed.success) throw new Error(parsed.error.issues[0].message);
       const r = await fetch("/api/runs", {
         method: "POST",
         headers: { "content-type": "application/json" },
-        body: JSON.stringify({
-          name: name.trim(),
-          ticker: ticker.trim(),
-          theme: theme.trim(),
-          about,
-          links: { x, telegram, discord: "" },
-          tradingFeeBps: feeBps,
-          creatorSharePct: creatorShare,
-          initialMarketCapSol: initialMcap,
-          migrationMarketCapSol: migrationMcap,
-          teamAllocationPct: teamPct,
-          teamVestingMonths: vesting,
-          wantOwnDomain: ownDomain,
-          autoLaunch,
-        }),
+        body: JSON.stringify(parsed.data),
       });
       const j = await r.json();
       if (!r.ok) {
@@ -72,11 +75,11 @@ export function StartForm() {
   return (
     <form onSubmit={submit} className="space-y-5">
       <div className="card grid gap-4 p-5 sm:grid-cols-2">
-        <Field label="Nome do projeto">
-          <input className="input" value={name} onChange={(e) => setName(e.target.value)} placeholder="Ex.: Maré Alta" required minLength={2} maxLength={60} />
+        <Field label="Nome do projeto" hint="até 32 bytes UTF-8">
+          <input className="input" value={name} onChange={(e) => setName(e.target.value)} placeholder="Ex.: Maré Alta" required minLength={2} maxLength={32} />
         </Field>
-        <Field label="Ticker">
-          <input className="input" value={ticker} onChange={(e) => setTicker(e.target.value.toUpperCase())} placeholder="MARE" required maxLength={12} />
+        <Field label="Ticker" hint="até 10 bytes UTF-8 em maiúsculas">
+          <input className="input" value={ticker} onChange={(e) => setTicker(e.target.value.toUpperCase())} placeholder="MARE" required maxLength={10} />
         </Field>
         <div className="sm:col-span-2">
           <Field label="Tema em uma linha" hint="o que é e para quem; vira a frase do site e do anúncio. Sem promessa de preço.">
@@ -103,10 +106,10 @@ export function StartForm() {
       {advanced && (
         <div className="card grid gap-4 p-5 sm:grid-cols-2 lg:grid-cols-3">
           <Field label="Taxa por negociação" hint={`${fmt.pct(fee)} — padrão do mercado em Meteora DBC: 2%`}>
-            <input className="input num" type="number" min={10} max={1000} step={10} value={feeBps} onChange={(e) => setFeeBps(Number(e.target.value))} />
+            <input className="input num" type="number" min={25} max={1000} step={1} value={feeBps} onChange={(e) => setFeeBps(Number(e.target.value))} />
           </Field>
           <Field label="Parte da operação (%)" hint="do que sobra após a Meteora (20%); o resto vai à tesouraria">
-            <input className="input num" type="number" min={0} max={100} step={5} value={creatorShare} onChange={(e) => setCreatorShare(Number(e.target.value))} />
+            <input className="input num" type="number" min={0} max={100} step={1} value={creatorShare} onChange={(e) => setCreatorShare(Number(e.target.value))} />
           </Field>
           <Field label="Market cap inicial (SOL)">
             <input className="input num" type="number" min={1} value={initialMcap} onChange={(e) => setInitialMcap(Number(e.target.value))} />
@@ -118,7 +121,7 @@ export function StartForm() {
             <input className="input num" type="number" min={0} max={20} step={1} value={teamPct} onChange={(e) => setTeamPct(Number(e.target.value))} />
           </Field>
           <Field label="Vesting da equipe (meses)">
-            <input className="input num" type="number" min={0} max={48} value={vesting} onChange={(e) => setVesting(Number(e.target.value))} disabled={teamPct === 0} />
+            <input className="input num" type="number" min={1} max={48} value={teamPct ? vesting : 0} onChange={(e) => setVesting(Number(e.target.value))} disabled={teamPct === 0} />
           </Field>
           <label className="flex items-center gap-2 text-sm sm:col-span-2 lg:col-span-3">
             <input type="checkbox" checked={ownDomain} onChange={(e) => setOwnDomain(e.target.checked)} />

@@ -2,6 +2,7 @@ import Link from "next/link";
 import { notFound } from "next/navigation";
 import { RunView } from "@/components/RunView";
 import { getRun } from "@/lib/launcher/store";
+import { getProject } from "@/lib/projects/store";
 
 export const dynamic = "force-dynamic";
 
@@ -20,7 +21,7 @@ export default async function Page({ params }: { params: Promise<{ id: string }>
           Todas as execuções
         </Link>
       </div>
-      <RunView id={id} />
+      <RunView id={id} initialRun={{ ...run, projectStage: (await getProject(run.slug))?.stage ?? null }} />
     </>
   );
 }

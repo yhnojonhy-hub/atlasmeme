@@ -1,5 +1,5 @@
-﻿import { cached, TTL } from "../cache";
-import { fetchJson, timed, type Result } from "./types";
+﻿import { cached, TTL, type CacheStamp } from "../cache";
+import { fetchJson, isMint, timed, type Result } from "./types";
 
 /**
  * RPC Solana (Helius quando houver chave; público como contingência).
@@ -47,7 +47,8 @@ async function rpc<T>(method: string, params: unknown[]): Promise<T> {
 
 export type MintInfo = {
   mint: string;
-  program: "spl-token" | "token-2022" | "desconhecido";
+  slot: number;
+  program: "spl-token" | "token-2022";
   decimals: number;
   supplyRaw: string;
   supplyUi: number;
@@ -57,6 +58,7 @@ export type MintInfo = {
 };
 
 type ParsedAccount = {
+  context: { slot: number };
   value: null | {
     owner: string;
     data: {
@@ -76,14 +78,25 @@ type ParsedAccount = {
 };
 
 const TOKEN_2022 = "TokenzQdBNbLqP5VEhdkAS6EPFLC1PHnBqCXEpPxuEb";
+const TOKEN = "TokenkegQfeZyiNwAJbNbGKPFXCWuBvf9Ss623VQ5DA";
+export const MAINNET_GENESIS = "5eykt4UsFv8P8NJdTREpY1vzqKqZKvdpKuc147dw2N9d";
+
+/** Um RPC personalizado pode apontar para outra rede mesmo com mint e PDA idênticos. */
+export async function assertMarketMainnet() {
+  await cached(`rpc:genesis:${rpcUrl()}`, TTL.mint, async () => {
+    if (await rpc<string>("getGenesisHash", []) !== MAINNET_GENESIS) throw new Error("RPC fora da Solana mainnet-beta");
+    return true;
+  });
+}
 
 export async function getMintInfo(mint: string): Promise<Result<MintInfo>> {
-  let hit = false;
+  let stamp: CacheStamp | undefined;
   return timed(
     `${SOLANA_RPC.name} — ${rpcLabel()}`,
     SOLANA_RPC.url,
     async () => {
-      const r = await cached(`rpc:mint:${mint}`, TTL.mint, async () => {
+      const r = await cached(`rpc:mint:${mint}:${rpcUrl()}`, TTL.mint, async () => {
+        await assertMarketMainnet();
         const acc = await rpc<ParsedAccount>("getAccountInfo", [
           mint,
           { encoding: "jsonParsed", commitment: "finalized" },
@@ -92,15 +105,19 @@ export async function getMintInfo(mint: string): Promise<Result<MintInfo>> {
         const info = acc.value.data.parsed?.info;
         if (!info || acc.value.data.parsed?.type !== "mint")
           throw new Error("Endereço não é um mint de token");
-        const program: MintInfo["program"] =
-          acc.value.owner === TOKEN_2022
-            ? "token-2022"
-            : acc.value.data.program === "spl-token"
-              ? "spl-token"
-              : "desconhecido";
+        if (!Number.isSafeInteger(acc.context?.slot) || acc.context.slot < 0 ||
+          !Number.isInteger(info.decimals) || info.decimals < 0 || info.decimals > 255 ||
+          typeof info.supply !== "string" || !/^\d{1,20}$/.test(info.supply) ||
+          (info.mintAuthority !== null && !isMint(info.mintAuthority)) ||
+          (info.freezeAuthority !== null && !isMint(info.freezeAuthority)))
+          throw new Error("Resposta de mint incompleta no RPC");
+        if (acc.value.owner !== TOKEN && acc.value.owner !== TOKEN_2022)
+          throw new Error("Conta não pertence a um programa de token suportado");
+        const program = acc.value.owner === TOKEN_2022 ? "token-2022" : "spl-token";
         const supplyUi = Number(info.supply) / 10 ** info.decimals;
         return {
           mint,
+          slot: acc.context.slot,
           program,
           decimals: info.decimals,
           supplyRaw: info.supply,
@@ -110,16 +127,18 @@ export async function getMintInfo(mint: string): Promise<Result<MintInfo>> {
           extensions: (info.extensions ?? []).map((e) => e.extension),
         } satisfies MintInfo;
       });
-      hit = r.hit;
+      stamp = r;
       return r.value;
     },
-    () => hit,
+    () => stamp,
   );
 }
 
 export async function pingRpc(): Promise<Result<{ slot: number; endpoint: string }>> {
   return timed(`${SOLANA_RPC.name} — ${rpcLabel()}`, SOLANA_RPC.url, async () => {
+    await assertMarketMainnet();
     const slot = await rpc<number>("getSlot", [{ commitment: "processed" }]);
+    if (!Number.isSafeInteger(slot) || slot <= 0) throw new Error("RPC não confirmou o slot da rede.");
     return { slot, endpoint: rpcLabel() };
   });
 }

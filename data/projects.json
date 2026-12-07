@@ -4,32 +4,19 @@
     "name": "Farol Demo",
     "ticker": "FAROL",
     "tagline": "Projeto de exemplo para mostrar como um site de comunidade fica no AtlasMeme.",
-    "about": "Este projeto é um exemplo. O mint abaixo é o USDC da Solana, usado só para demonstrar as leituras on-chain e de indexador com dados reais. Nenhum valor aqui é recomendação.",
+    "about": "Ensaio da página pública, sem emissão de token, pool ou mercado próprio. O ticker é ilustrativo.",
     "accent": "#F2B134",
     "stage": "ensaio",
     "network": "solana",
-    "mint": "EPjFWdd5AufqSSqeM2qN1xzybapC8G4wEGGkZwyTDt1v",
+    "mint": "",
     "launchpad": "nenhum",
     "links": {
-      "site": "https://example.org",
-      "x": "https://x.com/",
-      "telegram": "https://t.me/",
+      "site": "",
+      "x": "",
+      "telegram": "",
       "discord": ""
     },
-    "wallets": [
-      {
-        "address": "11111111111111111111111111111111",
-        "role": "tesouraria",
-        "label": "Tesouraria (multisig Squads) — ilustrativo",
-        "evidenceUrl": ""
-      },
-      {
-        "address": "So11111111111111111111111111111111111111112",
-        "role": "equipe",
-        "label": "Equipe — ilustrativo",
-        "evidenceUrl": ""
-      }
-    ],
+    "wallets": [],
     "supply": {
       "total": 1000000000,
       "allocations": [
@@ -51,14 +38,14 @@
       ]
     },
     "policies": {
-      "mintAuthority": "revogada",
-      "freezeAuthority": "revogada",
-      "liquidity": "Pool canônico no PumpSwap com LP queimada na migração. Não há retirada de liquidez pela equipe.",
+      "mintAuthority": "nao-informada",
+      "freezeAuthority": "nao-informada",
+      "liquidity": "Não há pool nem bloqueio observado neste ensaio.",
       "teamSales": "Vendas da equipe só dentro do calendário de vesting e anunciadas com 7 dias de antecedência.",
       "feesUse": "Taxas do criador reclamadas semanalmente, publicadas na página de tesouraria e usadas em conteúdo, moderação e infraestrutura."
     },
     "disclosures": [
-      "A equipe mantém posição no token e recebe taxas do criador quando aplicável.",
+      "Este ensaio não emitiu token nem arrecada taxas.",
       "Não há promessa de valorização, rendimento ou proteção de capital.",
       "Capitalização de mercado não é dinheiro disponível para saque."
     ],
