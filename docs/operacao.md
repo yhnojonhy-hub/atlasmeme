@@ -3,7 +3,7 @@
 O deploy padrão (`Prod`) é o da opcore: serviço `atlasmeme-web`, Caddy já existente na rede externa `caddy`, manifesto `deploy/docker-compose.prod.yml`. A aplicação escuta em `3040` no container; na VM só publica em `127.0.0.1:3040`. Não suba o Compose da raiz nessa máquina: ele é outro projeto.
 
 - `Prod`: volume histórico `atlasmeme_atlasmeme-data`. Um volume restaurado pode ser escolhido com `ATLAS_DATA_VOLUME` no `.env`.
-- `Base`: `docker-compose.yml`, serviço `farol-web`, `farol_farol-data` (override: `FAROL_BASE_DATA_VOLUME`), por trás de nginx do host. `BaseCaddy` usa o mesmo projeto/volume e liga o perfil `proxy` do Caddy integrado. A porta de loopback vem de `FAROL_PORT` (padrão `3040`); ajuste o upstream do nginx se usar outra porta.
+- `Base`: `docker-compose.yml`, serviço `farol-web`, `farol_farol-data` (override: `FAROL_BASE_DATA_VOLUME`), por trás do proxy do host. `BaseCaddy` usa o mesmo projeto/volume e liga o perfil `proxy` do Caddy integrado. A porta publicada vem de `FAROL_PORT` (padrão `3040`) e o endereço de escuta, de `FAROL_BIND` (padrão `127.0.0.1`). A instalação atual do Atlas usa `FAROL_PORT=3030` e `FAROL_BIND=0.0.0.0`, porque o proxy externo alcança essa porta.
 - O volume de aplicação é externo nos dois modos. Uma atualização nunca deve executar `docker volume create`, `down -v` ou trocar um volume que não foi identificado. O script informa o nome e confere a montagem existente antes do `up`. Se o nome efetivo do volume antigo for outro, configure o override; **não crie um volume vazio para resolver “not found”**.
 
 ## Preparar ou migrar uma instalação

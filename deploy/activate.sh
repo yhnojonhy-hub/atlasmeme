@@ -22,7 +22,7 @@ if not ((len(k) >= 16 and k not in (v,t)) or (len(t) >= 12 and t != v)):
 mount, = [x for x in s["volumes"] if x["target"] == "/data" and x["type"] == "volume"]
 volume = c["volumes"][mount["source"]]
 if not volume.get("external"): sys.exit("O volume precisa ser externo.")
-port, = [p for p in s["ports"] if p["target"] == 3040 and p["host_ip"] == "127.0.0.1"]
+port, = [p for p in s["ports"] if p["target"] == 3040 and p["host_ip"] in ("127.0.0.1", "0.0.0.0")]
 print(volume["name"], int(port["published"]))
 ' "$service")
 read -r volume port <<< "$selection"
